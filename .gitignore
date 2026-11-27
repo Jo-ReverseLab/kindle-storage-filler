@@ -1,0 +1,51 @@
+# Build outputs & compiled binaries
+/build/
+/dist/
+*.app/
+*.icns
+*.iconset/
+*.o
+*.d
+*.a
+*.dylib
+*.so
+*.dSYM/
+
+# Compiled CLI binaries if built in-place
+mtp-core/kindlefill
+mtp-core/kindleclean
+mtp-core/kindlels
+tests/test_kindle_common
+
+# Swift / Xcode
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Logs & dumps
+*.log
+*.dump
+
+# Vendor / firmware files (never commit)
+*.bin
+*.jar
+*.tar.gz
+*.zip
+*.dmg
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]

@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+### Added
+- Native macOS SwiftUI application (`KindleFill.app`) with Fill, Clean Up, and Inspect tabs.
+- Passive macOS IORegistry USB detection for Amazon Kindles (`VID 0x1949`) without opening an MTP session.
+- Conflicting MTP app detection (OpenMTP, Android File Transfer, MacDroid, Send to Kindle) with one-click quit.
+- Built-in macOS sleep prevention (`IOPMAssertion`, equivalent to `caffeinate -is`).
+- Single-session C MTP tools (`kindlefill`, `kindleclean`, `kindlels`) with structured `--machine-output` events, configurable `--target-mb` and `--chunk-mb`, and clean `SIGINT`/`SIGTERM` cancellation.
+- Pure-C shared helper module (`mtp-core/kindle_common.h`) and unit test suite (`tests/test_kindle_common.c`).
+- Programmatic build-time `.icns` icon generator (`scripts/generate_icon.swift`) and automated privacy/hygiene audit script (`scripts/audit.py`).
+- GitHub Actions macOS build and test workflow.

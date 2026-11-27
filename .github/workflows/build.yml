@@ -1,0 +1,40 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install libmtp
+        run: brew install libmtp
+
+      - name: Build CLI tools and run unit tests
+        run: make test
+
+      - name: Build KindleFill.app bundle
+        run: make app
+
+      - name: Verify app bundle structure
+        run: |
+          test -x build/KindleFill.app/Contents/MacOS/KindleFill
+          test -x build/KindleFill.app/Contents/Helpers/kindlefill
+          test -x build/KindleFill.app/Contents/Helpers/kindleclean
+          test -x build/KindleFill.app/Contents/Helpers/kindlels
+          test -f build/KindleFill.app/Contents/Resources/AppIcon.icns
+          test -f build/KindleFill.app/Contents/Info.plist
+          plutil -lint build/KindleFill.app/Contents/Info.plist
+          codesign --verify --deep --strict build/KindleFill.app
+
+      - name: Run repository hygiene audit
+        run: make audit
