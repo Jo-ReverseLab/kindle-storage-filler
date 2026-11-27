@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [Unreleased]
+
+## [0.1.0] - 2026-11-27
 
 ### Added
 - Native macOS SwiftUI application (`KindleFill.app`) with Fill, Clean Up, and Inspect tabs.
@@ -19,7 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resizable split between the active pane and the Activity Log, with a persisted divider position; Clean Up and Inspect scroll when the window is too short.
 - GitHub Actions macOS build and test workflow.
 - `Brewfile` for installing the `libmtp` build dependency with `brew bundle`.
+- App screenshots in the README.
 - `make lint` / `make format` targets (swift-format) and pre-commit hooks for secret scanning, private keys and file hygiene.
 
 ### Security
 - Release builds only look for the bundled helper tools inside the app bundle and next to the executable, never in the current working directory.
+
+[Unreleased]: https://github.com/Jo-ReverseLab/kindle-mtp-filler/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Jo-ReverseLab/kindle-mtp-filler/releases/tag/v0.1.0
