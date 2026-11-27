@@ -53,12 +53,16 @@ struct EventParserTests {
       "chunk_start parse"
     )
     expect(
-      WorkerEventParser.parse(line: "EVENT:CHUNK_PROGRESS\tindex=1\tpct=50\tsent_bytes=268435456\ttotal_bytes=536870912")
+      WorkerEventParser.parse(
+        line: "EVENT:CHUNK_PROGRESS\tindex=1\tpct=50\tsent_bytes=268435456\ttotal_bytes=536870912")
         == .chunkProgress(index: 1, pct: 50, sentBytes: 268_435_456, totalBytes: 536_870_912),
       "chunk_progress parse"
     )
     expect(
-      WorkerEventParser.parse(line: "EVENT:CHUNK_DONE\tindex=22\tfilename=FILLER_022.dat\titem_id=42\tsize_mb=364\tremaining_mb=4\tcopied_mb=11116")
+      WorkerEventParser.parse(
+        line:
+          "EVENT:CHUNK_DONE\tindex=22\tfilename=FILLER_022.dat\titem_id=42\tsize_mb=364\tremaining_mb=4\tcopied_mb=11116"
+      )
         == .chunkDone(index: 22, filename: "FILLER_022.dat", itemID: 42, sizeMB: 364, remainingMB: 4, copiedMB: 11116),
       "chunk_done parse"
     )
@@ -70,22 +74,26 @@ struct EventParserTests {
 
     // 6. Clean events & filenames with spaces
     expect(
-      WorkerEventParser.parse(line: "EVENT:ENTRY\tfilename=My Favorite Book.azw3\titem_id=77\tsize_bytes=204800\tkind=other")
+      WorkerEventParser.parse(
+        line: "EVENT:ENTRY\tfilename=My Favorite Book.azw3\titem_id=77\tsize_bytes=204800\tkind=other")
         == .entry(filename: "My Favorite Book.azw3", itemID: 77, sizeBytes: 204_800, kind: .other),
       "entry with spaces"
     )
     expect(
-      WorkerEventParser.parse(line: "EVENT:FILE_FOUND\tfilename=update.bin.tmp.partial\titem_id=99\tsize_bytes=1048576\tkind=update")
+      WorkerEventParser.parse(
+        line: "EVENT:FILE_FOUND\tfilename=update.bin.tmp.partial\titem_id=99\tsize_bytes=1048576\tkind=update")
         == .fileFound(filename: "update.bin.tmp.partial", itemID: 99, sizeBytes: 1_048_576, kind: .update),
       "file_found parse"
     )
     expect(
-      WorkerEventParser.parse(line: "EVENT:FILE_DELETED\tfilename=FILLER_001.dat\titem_id=12\tok=1\tsize_bytes=536870912")
+      WorkerEventParser.parse(
+        line: "EVENT:FILE_DELETED\tfilename=FILLER_001.dat\titem_id=12\tok=1\tsize_bytes=536870912")
         == .fileDeleted(filename: "FILLER_001.dat", itemID: 12, ok: true, sizeBytes: 536_870_912),
       "file_deleted parse"
     )
     expect(
-      WorkerEventParser.parse(line: "EVENT:CLEAN_DONE\tdry_run=0\tmatched=22\tdeleted=22\tfailed=0\tmatched_mb=11116\tfreed_mb=11116")
+      WorkerEventParser.parse(
+        line: "EVENT:CLEAN_DONE\tdry_run=0\tmatched=22\tdeleted=22\tfailed=0\tmatched_mb=11116\tfreed_mb=11116")
         == .cleanDone(dryRun: false, matched: 22, deleted: 22, failed: 0, matchedMB: 11116, freedMB: 11116),
       "clean_done parse"
     )

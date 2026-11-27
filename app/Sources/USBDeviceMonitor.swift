@@ -40,7 +40,8 @@ enum PassiveUSBScanner {
       let loc = UInt32(intProperty(service, key: "locationID") ?? 0)
       var entryID: UInt64 = 0
       IORegistryEntryGetRegistryEntryID(service, &entryID)
-      let name = stringProperty(service, key: "USB Product Name")
+      let name =
+        stringProperty(service, key: "USB Product Name")
         ?? stringProperty(service, key: kUSBProductString)
         ?? "Amazon Kindle"
       return DetectedUSBKindle(
@@ -55,14 +56,18 @@ enum PassiveUSBScanner {
   }
 
   private static func intProperty(_ service: io_registry_entry_t, key: String) -> Int? {
-    guard let cfVal = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else {
+    guard
+      let cfVal = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    else {
       return nil
     }
     return (cfVal as? NSNumber)?.intValue
   }
 
   private static func stringProperty(_ service: io_registry_entry_t, key: String) -> String? {
-    guard let cfVal = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else {
+    guard
+      let cfVal = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    else {
       return nil
     }
     return cfVal as? String

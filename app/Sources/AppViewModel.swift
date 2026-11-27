@@ -225,7 +225,7 @@ final class AppViewModel: ObservableObject {
     let args = [
       "--target-mb", "\(targetFreeMB)",
       "--chunk-mb", "\(chunkSizeMB)",
-      "--machine-output"
+      "--machine-output",
     ]
     appendLog(.info, "Starting single-session fill (target: ~\(targetFreeMB) MB free, chunk: \(chunkSizeMB) MB).")
     launchWorker(tool: .fill, arguments: args)
@@ -241,7 +241,8 @@ final class AppViewModel: ObservableObject {
     if dryRun {
       args.append("--dry-run")
     }
-    appendLog(.info, dryRun ? "Starting cleanup preview (dry run)..." : "Starting cleanup of FILLER_* and update*.bin files...")
+    appendLog(
+      .info, dryRun ? "Starting cleanup preview (dry run)..." : "Starting cleanup of FILLER_* and update*.bin files...")
     launchWorker(tool: .clean, arguments: args)
   }
 
@@ -366,7 +367,9 @@ final class AppViewModel: ObservableObject {
     case .storage(let phase, let id, let freeMB, let maxMB):
       storage = StorageSnapshot(id: id, freeMB: freeMB, maxMB: maxMB)
       if let phase {
-        appendLog(.info, "Storage (\(phase)): \(StorageSnapshot.formatMB(freeMB)) free / \(StorageSnapshot.formatMB(maxMB)) total")
+        appendLog(
+          .info,
+          "Storage (\(phase)): \(StorageSnapshot.formatMB(freeMB)) free / \(StorageSnapshot.formatMB(maxMB)) total")
       } else {
         appendLog(.info, "Storage: \(StorageSnapshot.formatMB(freeMB)) free / \(StorageSnapshot.formatMB(maxMB)) total")
       }
@@ -374,17 +377,24 @@ final class AppViewModel: ObservableObject {
     case .scanResult(let existingFillers, let maxFillerNum, let updateFiles):
       updateArtifactsDetected = updateFiles
       if existingFillers > 0 {
-        appendLog(.info, "Found \(existingFillers) existing FILLER file(s); continuing after FILLER_\(String(format: "%03d", maxFillerNum)).dat.")
+        appendLog(
+          .info,
+          "Found \(existingFillers) existing FILLER file(s); continuing after FILLER_\(String(format: "%03d", maxFillerNum)).dat."
+        )
       }
       if updateFiles > 0 {
-        appendLog(.warning, "Detected \(updateFiles) leftover update*.bin/.partial file(s) in Kindle root! Delete them with Clean Up before going online.")
+        appendLog(
+          .warning,
+          "Detected \(updateFiles) leftover update*.bin/.partial file(s) in Kindle root! Delete them with Clean Up before going online."
+        )
       }
 
     case .plan(let targetMB, let chunkMB, let toWriteMB):
       plannedWriteMB = max(0, toWriteMB)
       sessionStartedAt = Date()
       if toWriteMB > 0 {
-        statusDetail = "Planned transfer: ~\(StorageSnapshot.formatMB(toWriteMB)) in \(chunkMB) MB chunks (target ~\(targetMB) MB free)."
+        statusDetail =
+          "Planned transfer: ~\(StorageSnapshot.formatMB(toWriteMB)) in \(chunkMB) MB chunks (target ~\(targetMB) MB free)."
         appendLog(.info, statusDetail)
       }
 
@@ -417,7 +427,8 @@ final class AppViewModel: ObservableObject {
         snap.freeMB = max(0, finalFreeMB)
         storage = snap
       }
-      let summary = totalChunks == 0
+      let summary =
+        totalChunks == 0
         ? "Storage is already full enough (\(finalFreeMB) MB free, target ~\(targetMB) MB)."
         : "Finished! ~\(finalFreeMB) MB free remaining (\(totalCopiedMB) MB written in \(totalChunks) file(s)). Keep FILLER_*.dat files on the Kindle until your jailbreak is complete."
       lastFillSummary = summary
@@ -426,7 +437,8 @@ final class AppViewModel: ObservableObject {
       appendLog(.success, summary)
       presentCompletionPopup(
         title: "Kindle Storage Fill Complete",
-        message: "\(summary)\n\nNote: Modern Kindles disconnect MTP after each action. Unplug and replug the USB cable before running another action."
+        message:
+          "\(summary)\n\nNote: Modern Kindles disconnect MTP after each action. Unplug and replug the USB cable before running another action."
       )
 
     case .fileFound(let filename, let itemID, let sizeBytes, let kind):
@@ -436,16 +448,20 @@ final class AppViewModel: ObservableObject {
       if let idx = cleanEntries.firstIndex(where: { $0.id == itemID }) {
         cleanEntries[idx].deleted = ok
       }
-      appendLog(ok ? .success : .error, ok ? "Deleted \(filename) (ID \(itemID))." : "Failed to delete \(filename) (ID \(itemID)).")
+      appendLog(
+        ok ? .success : .error,
+        ok ? "Deleted \(filename) (ID \(itemID))." : "Failed to delete \(filename) (ID \(itemID)).")
 
     case .cleanDone(let dryRun, let matched, let deleted, let failed, let matchedMB, let freedMB):
       let summary: String
       if dryRun {
-        summary = matched == 0
+        summary =
+          matched == 0
           ? "Preview complete: no FILLER_* or update*.bin files found."
           : "Preview complete: found \(matched) file(s) totalling \(StorageSnapshot.formatMB(matchedMB))."
       } else {
-        summary = matched == 0
+        summary =
+          matched == 0
           ? "Nothing to delete — Kindle root is already clean."
           : "Deleted \(deleted) of \(matched) file(s), freed \(StorageSnapshot.formatMB(freedMB)) (\(failed) failed)."
       }
@@ -463,7 +479,8 @@ final class AppViewModel: ObservableObject {
 
     case .lsDone(let count, let fillerCount, let fillerMB, let updateCount):
       updateArtifactsDetected = updateCount
-      let summary = "\(count) root item(s): \(fillerCount) filler file(s) (\(StorageSnapshot.formatMB(fillerMB))), \(updateCount) update artifact(s)."
+      let summary =
+        "\(count) root item(s): \(fillerCount) filler file(s) (\(StorageSnapshot.formatMB(fillerMB))), \(updateCount) update artifact(s)."
       inspectSummary = summary
       statusHeadline = "Inspection Complete"
       statusDetail = summary
@@ -479,7 +496,8 @@ final class AppViewModel: ObservableObject {
       appendLog(.warning, statusDetail)
       presentCompletionPopup(
         title: "Operation Cancelled",
-        message: "The transfer was stopped cleanly and temporary files were removed.\n\nUnplug and replug the USB cable before resuming — numbering continues automatically."
+        message:
+          "The transfer was stopped cleanly and temporary files were removed.\n\nUnplug and replug the USB cable before resuming — numbering continues automatically."
       )
 
     case .error(let code, let message):
@@ -522,7 +540,8 @@ final class AppViewModel: ObservableObject {
         sawUnplug: (currentUSB == nil),
         previousEntryID: entryID
       )
-      appendLog(.info, "MTP session closed. Unplug and replug the Kindle USB cable to automatically unlock the next action.")
+      appendLog(
+        .info, "MTP session closed. Unplug and replug the Kindle USB cable to automatically unlock the next action.")
     }
 
     if status != 0 && status != 130 && !lastReceivedError {
@@ -566,7 +585,8 @@ final class AppViewModel: ObservableObject {
         code: code,
         title: "No Kindle MTP Device Found",
         message: message,
-        hint: "Unplug the USB cable, plug it back in fresh, unlock the Kindle screen, and wait for the green Ready badge."
+        hint:
+          "Unplug the USB cable, plug it back in fresh, unlock the Kindle screen, and wait for the green Ready badge."
       )
     case 2:
       return ErrorBanner(
@@ -587,7 +607,8 @@ final class AppViewModel: ObservableObject {
         code: code,
         title: "MTP Transfer Interrupted",
         message: message,
-        hint: "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
+        hint:
+          "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
       )
     default:
       return ErrorBanner(

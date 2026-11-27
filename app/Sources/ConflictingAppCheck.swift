@@ -18,13 +18,13 @@ enum ConflictingAppChecker {
     "com.google.android.mtpviewer",
     "com.google.android.mtpagent",
     "com.electronicteam.macdroid",
-    "com.amazon.SendToKindle"
+    "com.amazon.SendToKindle",
   ]
 
   private static let knownNameKeywords: [String] = [
     "openmtp",
     "android file transfer",
-    "macdroid"
+    "macdroid",
   ]
 
   static func runningConflicts() -> [ConflictingApp] {

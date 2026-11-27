@@ -43,9 +43,9 @@ final class MTPWorkerRunner: @unchecked Sendable {
     // 3. Development fallback relative to current directory. Debug builds only:
     // a release build must never run a helper from wherever it was launched.
     #if DEBUG
-    let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-    candidates.append(cwd.appendingPathComponent("build/\(tool.rawValue)"))
-    candidates.append(cwd.appendingPathComponent("mtp-core/\(tool.rawValue)"))
+      let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+      candidates.append(cwd.appendingPathComponent("build/\(tool.rawValue)"))
+      candidates.append(cwd.appendingPathComponent("mtp-core/\(tool.rawValue)"))
     #endif
 
     for url in candidates {
@@ -169,7 +169,7 @@ final class MTPWorkerRunner: @unchecked Sendable {
   func cancel() {
     queue.async { [weak self] in
       guard let self = self, let proc = self.process, proc.isRunning else { return }
-      proc.terminate() // Sends SIGTERM so C tool aborts libmtp and removes /tmp file
+      proc.terminate()  // Sends SIGTERM so C tool aborts libmtp and removes /tmp file
 
       if !self.cancelScheduled {
         self.cancelScheduled = true

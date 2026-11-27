@@ -17,3 +17,13 @@ repos:
     rev: v8.30.0
     hooks:
       - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: swift-format
+        name: swift-format
+        entry: xcrun swift-format format --in-place
+        language: system
+        types: [swift]
+        # swift-format joins the shebang with the next line, so skip the script.
+        exclude: ^scripts/generate_icon\.swift$

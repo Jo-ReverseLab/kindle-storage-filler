@@ -8,9 +8,11 @@ CFLAGS := -O2 -std=c11 -Wall -Wextra -Werror \
 LDFLAGS := -L$(LIBMTP_PREFIX)/lib -L$(BREW_PREFIX)/lib -lmtp
 
 TOOLS := kindlefill kindleclean kindlels
+# scripts/generate_icon.swift is left out: swift-format joins its shebang with the next line.
+SWIFT_SOURCES := app/Sources tests/test_event_parser.swift
 BUILD_DIR := build
 
-.PHONY: all cli app test audit clean help
+.PHONY: all cli app test audit format lint clean help
 
 all: app
 
@@ -20,6 +22,8 @@ help:
 	@echo "  make cli    - Build only the single-session C CLI tools in build/"
 	@echo "  make test   - Compile and run pure-C unit tests + CLI smoke tests"
 	@echo "  make audit  - Run privacy, secret, and repo hygiene audit"
+	@echo "  make format - Format Swift sources with swift-format"
+	@echo "  make lint   - Check Swift sources with swift-format"
 	@echo "  make clean  - Remove build/ artifacts"
 
 cli: $(addprefix $(BUILD_DIR)/,$(TOOLS))
@@ -53,6 +57,12 @@ test: cli
 
 audit:
 	python3 scripts/audit.py .
+
+format:
+	xcrun swift-format format --in-place --recursive $(SWIFT_SOURCES)
+
+lint:
+	xcrun swift-format lint --recursive $(SWIFT_SOURCES)
 
 clean:
 	rm -rf $(BUILD_DIR)

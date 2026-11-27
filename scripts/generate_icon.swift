@@ -27,15 +27,17 @@ func makeColor(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> 
 
 func renderPNG(pixelSize: Int) -> Data? {
   let s = CGFloat(pixelSize)
-  guard let ctx = CGContext(
-    data: nil,
-    width: pixelSize,
-    height: pixelSize,
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: colorSpace,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  ) else { return nil }
+  guard
+    let ctx = CGContext(
+      data: nil,
+      width: pixelSize,
+      height: pixelSize,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: colorSpace,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )
+  else { return nil }
 
   ctx.setAllowsAntialiasing(true)
   ctx.setShouldAntialias(true)
@@ -117,12 +119,13 @@ func renderPNG(pixelSize: Int) -> Data? {
   let badgeRadius = s * 0.09
   let badgeCenter = CGPoint(x: screenRect.midX, y: screenRect.minY + fillHeight * 0.52)
   ctx.setFillColor(makeColor(1, 1, 1, 0.94))
-  ctx.fillEllipse(in: CGRect(
-    x: badgeCenter.x - badgeRadius,
-    y: badgeCenter.y - badgeRadius,
-    width: badgeRadius * 2,
-    height: badgeRadius * 2
-  ))
+  ctx.fillEllipse(
+    in: CGRect(
+      x: badgeCenter.x - badgeRadius,
+      y: badgeCenter.y - badgeRadius,
+      width: badgeRadius * 2,
+      height: badgeRadius * 2
+    ))
 
   ctx.setStrokeColor(makeColor(0.02, 0.46, 0.47))
   ctx.setLineWidth(max(1.5, s * 0.024))
@@ -138,12 +141,13 @@ func renderPNG(pixelSize: Int) -> Data? {
   // Chin dot on e-reader bezel
   let dotR = s * 0.015
   ctx.setFillColor(makeColor(0.65, 0.70, 0.78, 0.65))
-  ctx.fillEllipse(in: CGRect(
-    x: readerRect.midX - dotR,
-    y: readerRect.minY + padBottom * 0.45 - dotR,
-    width: dotR * 2,
-    height: dotR * 2
-  ))
+  ctx.fillEllipse(
+    in: CGRect(
+      x: readerRect.midX - dotR,
+      y: readerRect.minY + padBottom * 0.45 - dotR,
+      width: dotR * 2,
+      height: dotR * 2
+    ))
 
   guard let cgImage = ctx.makeImage() else { return nil }
   let mutableData = NSMutableData()
@@ -162,17 +166,17 @@ func appendUInt32BE(_ data: inout Data, _ value: UInt32) {
 
 // Standard macOS ICNS PNG-backed icon types
 let entries: [(String, Int)] = [
-  ("icp4", 16),   // 16x16
-  ("icp5", 32),   // 32x32
-  ("icp6", 64),   // 64x64
+  ("icp4", 16),  // 16x16
+  ("icp5", 32),  // 32x32
+  ("icp6", 64),  // 64x64
   ("ic07", 128),  // 128x128
   ("ic08", 256),  // 256x256
   ("ic09", 512),  // 512x512
-  ("ic10", 1024), // 512x512@2x
-  ("ic11", 32),   // 16x16@2x
-  ("ic12", 64),   // 32x32@2x
+  ("ic10", 1024),  // 512x512@2x
+  ("ic11", 32),  // 16x16@2x
+  ("ic12", 64),  // 32x32@2x
   ("ic13", 256),  // 128x128@2x
-  ("ic14", 512)   // 256x256@2x
+  ("ic14", 512),  // 256x256@2x
 ]
 
 var pngCache: [Int: Data] = [:]

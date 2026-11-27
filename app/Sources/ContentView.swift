@@ -48,7 +48,9 @@ struct ContentView: View {
         vm.startClean(dryRun: false)
       }
     } message: {
-      Text("This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active.")
+      Text(
+        "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active."
+      )
     }
     .alert(item: $vm.completionPopup) { popup in
       Alert(
@@ -190,9 +192,11 @@ struct ContentView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text("Conflicting MTP App Running")
           .font(.subheadline.weight(.semibold))
-        Text("Close \(vm.conflictingApps.map(\.name).joined(separator: ", ")) before connecting, or libmtp cannot open the Kindle.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        Text(
+          "Close \(vm.conflictingApps.map(\.name).joined(separator: ", ")) before connecting, or libmtp cannot open the Kindle."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
       }
       Spacer()
       ForEach(vm.conflictingApps) { app in
@@ -295,7 +299,8 @@ struct ContentView: View {
   private var storageOverviewCard: some View {
     Group {
       if let snap = vm.storage, let estFree = vm.liveEstimatedFreeMB {
-        let usedFraction = snap.maxMB > 0
+        let usedFraction =
+          snap.maxMB > 0
           ? min(1.0, max(0.0, Double(snap.maxMB - estFree) / Double(snap.maxMB)))
           : 0.0
 
@@ -346,9 +351,11 @@ struct ContentView: View {
   private var fillTabView: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        Text(
+          "Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
 
         // Target free space controls
         VStack(alignment: .leading, spacing: 8) {
@@ -399,8 +406,11 @@ struct ContentView: View {
         if vm.isRunning, case .fill = vm.activeAction {
           VStack(alignment: .leading, spacing: 8) {
             HStack {
-              Text(vm.currentChunkName.isEmpty ? vm.statusDetail : "Writing \(vm.currentChunkName) (\(vm.currentChunkPct)%)")
-                .font(.subheadline.weight(.medium))
+              Text(
+                vm.currentChunkName.isEmpty
+                  ? vm.statusDetail : "Writing \(vm.currentChunkName) (\(vm.currentChunkPct)%)"
+              )
+              .font(.subheadline.weight(.medium))
               Spacer()
               if vm.transferSpeedMBps > 0.1 {
                 Text(String(format: "%.1f MB/s • %@", vm.transferSpeedMBps, vm.estimatedTimeRemaining))
@@ -498,9 +508,11 @@ struct ContentView: View {
 
   private var cleanTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+      Text(
+        "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
 
       HStack(spacing: 10) {
         Button {
@@ -566,9 +578,11 @@ struct ContentView: View {
 
   private var inspectTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+      Text(
+        "Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
 
       Button {
         vm.startInspect()
