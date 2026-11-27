@@ -1,14 +1,19 @@
 // ContentView.swift - Native macOS SwiftUI interface for KindleFill.
+// Features a resizable split layout between the active mode pane (including the
+// expandable file explorer in Clean Up / Inspect) and the Activity Log.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Jo-ReverseLab
 
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
   @ObservedObject var vm: AppViewModel
 
+  private let dividerHeight: CGFloat = 12
+
   var body: some View {
-    VStack(spacing: 14) {
+    VStack(spacing: 12) {
       headerCard
 
       if !vm.conflictingApps.isEmpty {
@@ -35,21 +40,10 @@ struct ContentView: View {
       .pickerStyle(.segmented)
       .disabled(vm.isRunning)
 
-      Group {
-        switch vm.selectedTab {
-        case .fill:
-          fillTabView
-        case .clean:
-          cleanTabView
-        case .inspect:
-          inspectTabView
-        }
-      }
-
-      logDrawerCard
+      resizableContentAndLogArea
     }
     .padding(18)
-    .frame(minWidth: 640, idealWidth: 680, minHeight: 660, idealHeight: 740)
+    .frame(minWidth: 640, idealWidth: 740, maxWidth: .infinity, minHeight: 620, idealHeight: 760, maxHeight: .infinity)
     .alert("Delete Filler & Update Files?", isPresented: $vm.showDeleteConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Delete Files", role: .destructive) {
@@ -64,6 +58,92 @@ struct ContentView: View {
         message: Text(popup.message),
         dismissButton: .default(Text("OK"))
       )
+    }
+  }
+
+  // MARK: - Resizable Split Area (Active Tab + Activity Log)
+
+  private var resizableContentAndLogArea: some View {
+    GeometryReader { geo in
+      if vm.showLogDrawer {
+        let total = geo.size.height
+        let avail = max(1, total - dividerHeight)
+        let minTop = min(210, avail * 0.45)
+        let minLog = min(110, avail * 0.45)
+        let topHeight = min(max(avail * vm.splitFraction, minTop), avail - minLog)
+        let logHeight = max(minLog, avail - topHeight)
+
+        VStack(spacing: 0) {
+          activeTabContent
+            .frame(maxWidth: .infinity)
+            .frame(height: topHeight)
+
+          splitDividerHandle(availHeight: avail, minTop: minTop, minLog: minLog)
+
+          logDrawerCard(expanded: true)
+            .frame(maxWidth: .infinity)
+            .frame(height: logHeight)
+        }
+        .coordinateSpace(name: "kindlefillSplitArea")
+      } else {
+        VStack(spacing: 10) {
+          activeTabContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+          logDrawerCard(expanded: false)
+            .frame(maxWidth: .infinity)
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func splitDividerHandle(availHeight: CGFloat, minTop: CGFloat, minLog: CGFloat) -> some View {
+    ZStack {
+      Color.clear
+      HStack(spacing: 8) {
+        Rectangle()
+          .fill(Color.primary.opacity(vm.isHoveringDivider ? 0.18 : 0.08))
+          .frame(height: 1)
+        Capsule()
+          .fill(Color.secondary.opacity(vm.isHoveringDivider ? 0.85 : 0.45))
+          .frame(width: 38, height: 4)
+        Rectangle()
+          .fill(Color.primary.opacity(vm.isHoveringDivider ? 0.18 : 0.08))
+          .frame(height: 1)
+      }
+      .padding(.horizontal, 6)
+    }
+    .frame(height: dividerHeight)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      if hovering && !vm.isHoveringDivider {
+        vm.isHoveringDivider = true
+        NSCursor.resizeUpDown.push()
+      } else if !hovering && vm.isHoveringDivider {
+        vm.isHoveringDivider = false
+        NSCursor.pop()
+      }
+    }
+    .gesture(
+      DragGesture(minimumDistance: 1, coordinateSpace: .named("kindlefillSplitArea"))
+        .onChanged { value in
+          let clampedY = min(max(value.location.y, minTop), availHeight - minLog)
+          vm.splitFraction = clampedY / availHeight
+        }
+    )
+    .help("Drag up or down to resize the panel split")
+  }
+
+  @ViewBuilder
+  private var activeTabContent: some View {
+    switch vm.selectedTab {
+    case .fill:
+      fillTabView
+    case .clean:
+      cleanTabView
+    case .inspect:
+      inspectTabView
     }
   }
 
@@ -328,124 +408,127 @@ struct ContentView: View {
   // MARK: - Fill Tab
 
   private var fillTabView: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
 
-      // Target free space controls
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          Text("Target free space:")
-            .font(.subheadline.weight(.medium))
-          Spacer()
-          Text("~\(vm.targetFreeMB) MB")
-            .font(.subheadline.monospacedDigit().weight(.semibold))
-        }
-
-        HStack(spacing: 8) {
-          presetButton(title: "60 MB", value: 60)
-          presetButton(title: "80 MB (Recommended)", value: 80)
-          presetButton(title: "90 MB", value: 90)
-          Spacer()
-          Stepper("", value: $vm.targetFreeMB, in: 20...512, step: 10)
-            .labelsHidden()
-            .disabled(vm.isRunning)
-        }
-      }
-
-      Divider()
-
-      // Chunk size & sleep toggle
-      HStack(spacing: 16) {
-        HStack(spacing: 8) {
-          Text("Chunk size:")
-            .font(.subheadline.weight(.medium))
-          Picker("Chunk Size", selection: $vm.chunkSizeMB) {
-            Text("256 MB").tag(256)
-            Text("512 MB").tag(512)
-            Text("1024 MB").tag(1024)
-          }
-          .labelsHidden()
-          .frame(width: 110)
-          .disabled(vm.isRunning)
-        }
-
-        Spacer()
-
-        Toggle("Keep Mac awake (caffeinate)", isOn: $vm.keepMacAwake)
-          .font(.subheadline)
-          .disabled(vm.isRunning)
-      }
-
-      // Live progress panel when filling
-      if vm.isRunning, case .fill = vm.activeAction {
+        // Target free space controls
         VStack(alignment: .leading, spacing: 8) {
           HStack {
-            Text(vm.currentChunkName.isEmpty ? vm.statusDetail : "Writing \(vm.currentChunkName) (\(vm.currentChunkPct)%)")
+            Text("Target free space:")
               .font(.subheadline.weight(.medium))
             Spacer()
-            if vm.transferSpeedMBps > 0.1 {
-              Text(String(format: "%.1f MB/s • %@", vm.transferSpeedMBps, vm.estimatedTimeRemaining))
+            Text("~\(vm.targetFreeMB) MB")
+              .font(.subheadline.monospacedDigit().weight(.semibold))
+          }
+
+          HStack(spacing: 8) {
+            presetButton(title: "60 MB", value: 60)
+            presetButton(title: "80 MB (Recommended)", value: 80)
+            presetButton(title: "90 MB", value: 90)
+            Spacer()
+            Stepper("", value: $vm.targetFreeMB, in: 20...512, step: 10)
+              .labelsHidden()
+              .disabled(vm.isRunning)
+          }
+        }
+
+        Divider()
+
+        // Chunk size & sleep toggle
+        HStack(spacing: 16) {
+          HStack(spacing: 8) {
+            Text("Chunk size:")
+              .font(.subheadline.weight(.medium))
+            Picker("Chunk Size", selection: $vm.chunkSizeMB) {
+              Text("256 MB").tag(256)
+              Text("512 MB").tag(512)
+              Text("1024 MB").tag(1024)
+            }
+            .labelsHidden()
+            .frame(width: 110)
+            .disabled(vm.isRunning)
+          }
+
+          Spacer()
+
+          Toggle("Keep Mac awake (caffeinate)", isOn: $vm.keepMacAwake)
+            .font(.subheadline)
+            .disabled(vm.isRunning)
+        }
+
+        // Live progress panel when filling
+        if vm.isRunning, case .fill = vm.activeAction {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack {
+              Text(vm.currentChunkName.isEmpty ? vm.statusDetail : "Writing \(vm.currentChunkName) (\(vm.currentChunkPct)%)")
+                .font(.subheadline.weight(.medium))
+              Spacer()
+              if vm.transferSpeedMBps > 0.1 {
+                Text(String(format: "%.1f MB/s • %@", vm.transferSpeedMBps, vm.estimatedTimeRemaining))
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(.secondary)
+              }
+            }
+
+            ProgressView(value: vm.plannedWriteMB > 0 ? vm.overallFillProgress : 0, total: 1.0)
+              .progressViewStyle(.linear)
+
+            HStack {
+              Text("\(vm.copiedMB) / \(vm.plannedWriteMB) MB written (\(vm.chunksWritten) file(s))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+              Spacer()
+              Text(String(format: "%.0f%%", vm.overallFillProgress * 100.0))
+                .font(.caption.monospacedDigit().weight(.semibold))
             }
           }
-
-          ProgressView(value: vm.plannedWriteMB > 0 ? vm.overallFillProgress : 0, total: 1.0)
-            .progressViewStyle(.linear)
-
-          HStack {
-            Text("\(vm.copiedMB) / \(vm.plannedWriteMB) MB written (\(vm.chunksWritten) file(s))")
-              .font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
-            Spacer()
-            Text(String(format: "%.0f%%", vm.overallFillProgress * 100.0))
-              .font(.caption.monospacedDigit().weight(.semibold))
+          .padding(12)
+          .background(Color.accentColor.opacity(0.08))
+          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else if let summary = vm.lastFillSummary {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+              .foregroundStyle(.green)
+            Text(summary)
+              .font(.caption)
           }
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(Color.green.opacity(0.10))
+          .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .padding(12)
-        .background(Color.accentColor.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-      } else if let summary = vm.lastFillSummary {
-        HStack(spacing: 8) {
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(.green)
-          Text(summary)
-            .font(.caption)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.green.opacity(0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-      }
 
-      // Action buttons
-      HStack {
-        if vm.isRunning {
-          Button(role: .destructive) {
-            vm.cancelCurrentOperation()
-          } label: {
-            Label("Stop Transfer", systemImage: "stop.fill")
-              .frame(maxWidth: .infinity)
+        // Action buttons
+        HStack {
+          if vm.isRunning {
+            Button(role: .destructive) {
+              vm.cancelCurrentOperation()
+            } label: {
+              Label("Stop Transfer", systemImage: "stop.fill")
+                .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+          } else {
+            Button {
+              vm.startFill()
+            } label: {
+              Label(actionButtonLabel("Fill Kindle Storage"), systemImage: "externaldrive.fill.badge.plus")
+                .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .buttonStyle(.borderedProminent)
+            .disabled(!vm.canStartAction)
           }
-          .controlSize(.large)
-          .buttonStyle(.borderedProminent)
-          .tint(.red)
-        } else {
-          Button {
-            vm.startFill()
-          } label: {
-            Label(actionButtonLabel("Fill Kindle Storage"), systemImage: "externaldrive.fill.badge.plus")
-              .frame(maxWidth: .infinity)
-          }
-          .controlSize(.large)
-          .buttonStyle(.borderedProminent)
-          .disabled(!vm.canStartAction)
         }
       }
+      .padding(14)
     }
-    .padding(14)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color(nsColor: .controlBackgroundColor))
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(
@@ -527,11 +610,14 @@ struct ContentView: View {
           .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
 
-      if !vm.cleanEntries.isEmpty {
-        fileListView(entries: vm.cleanEntries, showDeletedState: true)
-      }
+      fileListView(
+        entries: vm.cleanEntries,
+        showDeletedState: true,
+        emptyPlaceholder: "Run Preview (Dry Run) to list matching FILLER_* and update*.bin files."
+      )
     }
     .padding(14)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color(nsColor: .controlBackgroundColor))
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(
@@ -564,11 +650,14 @@ struct ContentView: View {
           .foregroundStyle(.secondary)
       }
 
-      if !vm.inspectEntries.isEmpty {
-        fileListView(entries: vm.inspectEntries, showDeletedState: false)
-      }
+      fileListView(
+        entries: vm.inspectEntries,
+        showDeletedState: false,
+        emptyPlaceholder: "Click Inspect Kindle Root to view files and folders on your Kindle."
+      )
     }
     .padding(14)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color(nsColor: .controlBackgroundColor))
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(
@@ -577,40 +666,66 @@ struct ContentView: View {
     )
   }
 
-  private func fileListView(entries: [DeviceFileEntry], showDeletedState: Bool) -> some View {
-    ScrollView {
-      LazyVStack(spacing: 4) {
-        ForEach(entries) { entry in
-          HStack(spacing: 8) {
-            Image(systemName: iconName(for: entry.kind))
-              .foregroundStyle(color(for: entry.kind))
-              .frame(width: 16)
-            Text(entry.filename)
-              .font(.system(.caption, design: .monospaced))
-              .strikethrough(showDeletedState && entry.deleted)
-              .lineLimit(1)
-            Spacer()
-            if entry.kind == .filler || entry.kind == .update {
-              Text(entry.kind.badgeLabel)
-                .font(.system(size: 9, weight: .bold))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(color(for: entry.kind).opacity(0.15))
-                .foregroundStyle(color(for: entry.kind))
-                .clipShape(Capsule())
-            }
-            Text(entry.formattedSize)
-              .font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(Color.primary.opacity(0.03))
-          .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+  private func fileListView(
+    entries: [DeviceFileEntry],
+    showDeletedState: Bool,
+    emptyPlaceholder: String
+  ) -> some View {
+    Group {
+      if entries.isEmpty {
+        VStack {
+          Spacer()
+          Text(emptyPlaceholder)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding()
+          Spacer()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 4) {
+            ForEach(entries) { entry in
+              HStack(spacing: 8) {
+                Image(systemName: iconName(for: entry.kind))
+                  .foregroundStyle(color(for: entry.kind))
+                  .frame(width: 16)
+                Text(entry.filename)
+                  .font(.system(.caption, design: .monospaced))
+                  .strikethrough(showDeletedState && entry.deleted)
+                  .lineLimit(1)
+                Spacer()
+                if entry.kind == .filler || entry.kind == .update {
+                  Text(entry.kind.badgeLabel)
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(color(for: entry.kind).opacity(0.15))
+                    .foregroundStyle(color(for: entry.kind))
+                    .clipShape(Capsule())
+                }
+                Text(entry.formattedSize)
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(.secondary)
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(Color.primary.opacity(0.03))
+              .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+          }
+          .padding(6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .frame(maxHeight: 150)
+    .background(Color(nsColor: .textBackgroundColor))
+    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+    )
   }
 
   private func iconName(for kind: DeviceFileKind) -> String {
@@ -633,7 +748,7 @@ struct ContentView: View {
 
   // MARK: - Activity Log Drawer
 
-  private var logDrawerCard: some View {
+  private func logDrawerCard(expanded: Bool) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
         Button {
@@ -642,7 +757,7 @@ struct ContentView: View {
           }
         } label: {
           HStack(spacing: 6) {
-            Image(systemName: vm.showLogDrawer ? "chevron.down" : "chevron.right")
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
               .font(.caption.weight(.semibold))
             Text("Activity Log (\(vm.logs.count))")
               .font(.subheadline.weight(.semibold))
@@ -652,7 +767,7 @@ struct ContentView: View {
 
         Spacer()
 
-        if vm.showLogDrawer {
+        if expanded {
           Button("Copy") {
             vm.copyLogsToPasteboard()
           }
@@ -669,7 +784,7 @@ struct ContentView: View {
         }
       }
 
-      if vm.showLogDrawer {
+      if expanded {
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 3) {
@@ -694,7 +809,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
           }
-          .frame(minHeight: 110, maxHeight: 180)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color(nsColor: .textBackgroundColor))
           .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
           .overlay(
@@ -710,6 +825,7 @@ struct ContentView: View {
       }
     }
     .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: expanded ? .infinity : nil, alignment: .topLeading)
     .background(Color(nsColor: .controlBackgroundColor))
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(

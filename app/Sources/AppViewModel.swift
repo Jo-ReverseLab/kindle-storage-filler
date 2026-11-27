@@ -20,6 +20,8 @@ final class AppViewModel: ObservableObject {
   @Published var chunkSizeMB: Int = 512
   @Published var keepMacAwake: Bool = true
   @Published var showLogDrawer: Bool = true
+  @Published var splitFraction: CGFloat = 0.62
+  @Published var isHoveringDivider: Bool = false
   @Published var showDeleteConfirmation: Bool = false
   @Published var completionPopup: CompletionPopup?
 
