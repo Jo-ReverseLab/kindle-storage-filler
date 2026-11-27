@@ -109,11 +109,41 @@ struct LogEntry: Identifiable {
   }
 }
 
+struct DetectedUSBKindle: Equatable {
+  let productName: String
+  let vendorID: Int
+  let productID: Int
+  let locationID: UInt32
+  let registryEntryID: UInt64
+}
+
 struct ErrorBanner: Equatable {
   let code: Int
   let title: String
   let message: String
   let hint: String
+}
+
+struct CompletionPopup: Identifiable, Equatable {
+  let id = UUID()
+  let title: String
+  let message: String
+}
+
+enum DeviceConnectionState: Equatable {
+  case disconnected
+  case ready(DetectedUSBKindle)
+  case replugRequired(modelName: String, sawUnplug: Bool, previousEntryID: UInt64)
+
+  var isReady: Bool {
+    if case .ready = self { return true }
+    return false
+  }
+
+  var isReplugRequired: Bool {
+    if case .replugRequired = self { return true }
+    return false
+  }
 }
 
 enum WorkerEvent: Equatable {

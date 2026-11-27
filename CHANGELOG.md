@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Native macOS SwiftUI application (`KindleFill.app`) with Fill, Clean Up, and Inspect tabs.
-- Passive macOS IORegistry USB detection for Amazon Kindles (`VID 0x1949`) without opening an MTP session.
+- Passive macOS IORegistry USB detection (`VID 0x1949` + kernel `IORegistryEntryID`) with automatic post-session disconnect lock and auto-unlock upon USB unplug/replug.
+- Native completion pop-up alerts and Dock attention notifications when operations finish.
 - Conflicting MTP app detection (OpenMTP, Android File Transfer, MacDroid, Send to Kindle) with one-click quit.
 - Built-in macOS sleep prevention (`IOPMAssertion`, equivalent to `caffeinate -is`).
 - Single-session C MTP tools (`kindlefill`, `kindleclean`, `kindlels`) with structured `--machine-output` events, configurable `--target-mb` and `--chunk-mb`, and clean `SIGINT`/`SIGTERM` cancellation.

@@ -15,7 +15,7 @@ struct ContentView: View {
         conflictingAppsBanner
       }
 
-      if vm.needsReplugHint && !vm.isRunning {
+      if vm.connectionState.isReplugRequired && !vm.isRunning {
         replugBanner
       }
 
@@ -49,7 +49,7 @@ struct ContentView: View {
       logDrawerCard
     }
     .padding(18)
-    .frame(minWidth: 620, idealWidth: 660, minHeight: 640, idealHeight: 720)
+    .frame(minWidth: 640, idealWidth: 680, minHeight: 660, idealHeight: 740)
     .alert("Delete Filler & Update Files?", isPresented: $vm.showDeleteConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Delete Files", role: .destructive) {
@@ -58,20 +58,55 @@ struct ContentView: View {
     } message: {
       Text("This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active.")
     }
+    .alert(item: $vm.completionPopup) { popup in
+      Alert(
+        title: Text(popup.title),
+        message: Text(popup.message),
+        dismissButton: .default(Text("OK"))
+      )
+    }
   }
 
   // MARK: - Header Card
+
+  private var headerAccentColor: Color {
+    if vm.isRunning { return .accentColor }
+    switch vm.connectionState {
+    case .ready: return .green
+    case .replugRequired: return .orange
+    case .disconnected: return .secondary
+    }
+  }
+
+  private var headerIconName: String {
+    if vm.isRunning { return "arrow.triangle.2.circlepath" }
+    switch vm.connectionState {
+    case .ready: return "ipad.and.iphone"
+    case .replugRequired: return "cable.connector"
+    case .disconnected: return "cable.connector.horizontal"
+    }
+  }
+
+  private var headerBadgeLabel: String {
+    if vm.isRunning { return "ACTIVE" }
+    switch vm.connectionState {
+    case .ready: return "READY"
+    case .replugRequired(_, let sawUnplug, _):
+      return sawUnplug ? "PLUG IN" : "REPLUG"
+    case .disconnected: return "OFFLINE"
+    }
+  }
 
   private var headerCard: some View {
     HStack(spacing: 14) {
       ZStack {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .fill(vm.detectedKindle != nil ? Color.green.opacity(0.14) : Color.secondary.opacity(0.12))
+          .fill(headerAccentColor.opacity(0.15))
           .frame(width: 46, height: 46)
 
-        Image(systemName: vm.detectedKindle != nil ? "ipad.and.iphone" : "cable.connector.horizontal")
+        Image(systemName: headerIconName)
           .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(vm.detectedKindle != nil ? Color.green : Color.secondary)
+          .foregroundStyle(headerAccentColor)
       }
 
       VStack(alignment: .leading, spacing: 3) {
@@ -88,34 +123,36 @@ struct ContentView: View {
 
         HStack(spacing: 6) {
           Circle()
-            .fill(vm.detectedKindle != nil ? Color.green : Color.orange)
+            .fill(headerAccentColor)
             .frame(width: 8, height: 8)
-          Text(vm.deviceDisplayName)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+          Text(vm.headerTitle)
+            .font(.subheadline.weight(.medium))
         }
+
+        Text(vm.headerSubtitle)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(2)
       }
 
       Spacer()
 
-      VStack(alignment: .trailing, spacing: 4) {
+      VStack(alignment: .trailing, spacing: 6) {
         if vm.isRunning {
           HStack(spacing: 6) {
             ProgressView()
               .controlSize(.small)
             Text(vm.statusHeadline)
-              .font(.subheadline.weight(.medium))
+              .font(.caption.weight(.semibold))
           }
         } else {
-          Button {
-            vm.refreshEnvironment()
-          } label: {
-            Label("Refresh USB", systemImage: "arrow.clockwise")
-              .font(.caption)
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-          .help("Passively check macOS USB registry without opening an MTP session")
+          Text(headerBadgeLabel)
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(headerAccentColor.opacity(0.16))
+            .foregroundStyle(headerAccentColor)
+            .clipShape(Capsule())
         }
       }
     }
@@ -124,7 +161,7 @@ struct ContentView: View {
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        .strokeBorder(headerAccentColor.opacity(0.25), lineWidth: 1)
     )
   }
 
@@ -160,23 +197,49 @@ struct ContentView: View {
   }
 
   private var replugBanner: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "cable.connector")
-        .foregroundStyle(.blue)
-      Text("Single-session tip: On Kindle Colorsoft and newer MTP Kindles, unplug and replug USB before starting another session.")
+    let sawUnplug: Bool = {
+      if case .replugRequired(_, let unplugged, _) = vm.connectionState {
+        return unplugged
+      }
+      return false
+    }()
+
+    return HStack(alignment: .top, spacing: 10) {
+      Image(systemName: sawUnplug ? "arrow.down.to.line.circle.fill" : "cable.connector")
+        .font(.system(size: 16))
+        .foregroundStyle(.orange)
+        .padding(.top, 1)
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(sawUnplug ? "Step 2 of 2: Plug Your Kindle Back In" : "Action Complete — Unplug & Replug Required")
+          .font(.subheadline.weight(.semibold))
+        Text(
+          sawUnplug
+            ? "Kindle unplugged. Plug the USB cable back in — KindleFill will automatically switch to Ready and unlock all actions."
+            : "Kindle Colorsoft and 11th+ gen MTP Kindles disconnect MTP after every action (Fill, Clean Up, Dry Run, or Inspect). Unplug and replug the USB cable; buttons unlock automatically once reconnected."
+        )
         .font(.caption)
         .foregroundStyle(.secondary)
-      Spacer()
-      Button("Dismiss") {
-        vm.needsReplugHint = false
       }
-      .buttonStyle(.plain)
-      .font(.caption.weight(.medium))
-      .foregroundStyle(.blue)
+
+      Spacer()
+
+      if !sawUnplug {
+        Button("Try Anyway") {
+          vm.allowRetryWithoutReplug()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help("Only for older MTP devices that stay connected across multiple sessions")
+      }
     }
     .padding(10)
-    .background(Color.blue.opacity(0.09))
+    .background(Color.orange.opacity(0.11))
     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+    )
   }
 
   private func errorBannerView(_ error: ErrorBanner) -> some View {
@@ -222,7 +285,7 @@ struct ContentView: View {
 
         VStack(alignment: .leading, spacing: 8) {
           HStack {
-            Text("Kindle Storage")
+            Text("Kindle Storage (Last Measured)")
               .font(.subheadline.weight(.semibold))
             Spacer()
             if vm.updateArtifactsDetected > 0 {
@@ -266,7 +329,7 @@ struct ContentView: View {
 
   private var fillTabView: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free).")
+      Text("Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions.")
         .font(.caption)
         .foregroundStyle(.secondary)
 
@@ -373,11 +436,12 @@ struct ContentView: View {
           Button {
             vm.startFill()
           } label: {
-            Label("Fill Kindle Storage", systemImage: "externaldrive.fill.badge.plus")
+            Label(actionButtonLabel("Fill Kindle Storage"), systemImage: "externaldrive.fill.badge.plus")
               .frame(maxWidth: .infinity)
           }
           .controlSize(.large)
           .buttonStyle(.borderedProminent)
+          .disabled(!vm.canStartAction)
         }
       }
     }
@@ -388,6 +452,17 @@ struct ContentView: View {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
     )
+  }
+
+  private func actionButtonLabel(_ base: String) -> String {
+    switch vm.connectionState {
+    case .ready:
+      return base
+    case .replugRequired(_, let sawUnplug, _):
+      return sawUnplug ? "Plug Kindle Back In to Continue" : "Unplug & Replug Kindle to Continue"
+    case .disconnected:
+      return "Connect Kindle via USB"
+    }
   }
 
   private func presetButton(title: String, value: Int) -> some View {
@@ -404,7 +479,7 @@ struct ContentView: View {
 
   private var cleanTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are installed.")
+      Text("Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting.")
         .font(.caption)
         .foregroundStyle(.secondary)
 
@@ -417,7 +492,7 @@ struct ContentView: View {
         }
         .controlSize(.large)
         .buttonStyle(.bordered)
-        .disabled(vm.isRunning)
+        .disabled(!vm.canStartAction)
 
         if vm.isRunning {
           Button(role: .destructive) {
@@ -439,6 +514,7 @@ struct ContentView: View {
           .controlSize(.large)
           .buttonStyle(.borderedProminent)
           .tint(.red)
+          .disabled(!vm.canStartAction)
         }
       }
 
@@ -468,19 +544,19 @@ struct ContentView: View {
 
   private var inspectTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session.")
+      Text("Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up.")
         .font(.caption)
         .foregroundStyle(.secondary)
 
       Button {
         vm.startInspect()
       } label: {
-        Label("Inspect Kindle Root", systemImage: "magnifyingglass")
+        Label(actionButtonLabel("Inspect Kindle Root"), systemImage: "magnifyingglass")
           .frame(maxWidth: .infinity)
       }
       .controlSize(.large)
       .buttonStyle(.borderedProminent)
-      .disabled(vm.isRunning)
+      .disabled(!vm.canStartAction)
 
       if let summary = vm.inspectSummary {
         Text(summary)

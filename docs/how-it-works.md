@@ -1,13 +1,15 @@
 # How KindleFill Works
 
-This document explains the architecture of `kindle-mtp-filler`, why it uses a single-session C backend with a native SwiftUI GUI, and how each phase of the fill process works.
+This document explains the architecture of `kindle-mtp-filler`, why it uses a single-session C backend with a native SwiftUI GUI, how automatic USB disconnect/replug detection works, and each phase of the fill process.
 
 ## Architecture Overview
 
 ```text
 KindleFill.app (SwiftUI + AppKit + IOKit)
-  ├── Passive USB Monitor (IORegistry VID 0x1949 — zero MTP sessions opened)
-  ├── Conflicting App Check (OpenMTP, Android File Transfer, etc.)
+  ├── Passive USB Monitor (IORegistry VID 0x1949 + IORegistryEntryID — zero MTP sessions)
+  ├── Automatic Post-Session Replug Guard (locks actions until USB unplug -> replug)
+  ├── Completion Pop-up & Dock Attention Notification
+  ├── Conflicting App Check (OpenMTP, Android File Transfer, MacDroid, Send to Kindle)
   ├── Sleep Inhibitor (IOKit IOPMAssertion — native caffeinate -is)
   └── Bundled C Helpers (Contents/Helpers/)
         ├── kindlefill   -> Single MTP session: fill storage to ~target_mb free
@@ -19,7 +21,17 @@ KindleFill.app (SwiftUI + AppKit + IOKit)
 
 1. **Clean cancellation:** `libmtp` transfer calls (`LIBMTP_Send_File_From_File`) block synchronously on USB I/O. Running them in a dedicated C worker process lets the GUI remain responsive and cleanly signal `SIGTERM` on cancel, which interrupts `libmtp`'s progress callback and removes any temporary file in `/tmp`.
 2. **Standalone CLI usability:** Every helper works directly from Terminal without the GUI.
-3. **Minimal attack surface & dependencies:** Only standard macOS system frameworks (SwiftUI, AppKit, IOKit) plus Homebrew's `libmtp`.
+3. **Minimal dependencies:** Only standard macOS system frameworks (SwiftUI, AppKit, IOKit) plus Homebrew's `libmtp`.
+
+## Single-Session USB Lifecycle & Automatic Replug Detection
+
+Kindles from the 11th generation onward (including the Kindle Colorsoft) drop their MTP endpoint once an MTP session closes, even while macOS still lists the parent USB device in IORegistry.
+
+To prevent accidental `"No MTP device found"` errors:
+
+1. **Passive scanning only:** `PassiveUSBScanner` queries `IOUSBHostDevice` in the macOS IORegistry every 0.5 seconds for Amazon's vendor ID (`0x1949`) and reads each device's kernel `IORegistryEntryID` (`IORegistryEntryGetRegistryEntryID`). It never opens a USB interface or MTP session.
+2. **Automatic disconnect state after every action:** As soon as any MTP session ends (Fill, Clean Up, Dry Run, Inspect, Cancel, or Error), `AppViewModel` transitions immediately to `.replugRequired`, updates the status header from green to orange (**MTP Disconnected — Replug Kindle**), and disables MTP action buttons.
+3. **Automatic unlock on reconnect:** Once the user unplugs the cable (`found == nil`), the header updates to **Kindle Unplugged — Plug Back In**. The moment the Kindle is plugged back in (or re-enumerates with a new `IORegistryEntryID`), `AppViewModel` automatically switches back to `.ready` (green) and unlocks all actions with zero manual clicking.
 
 ## Step-by-Step Fill Flow (`mtp-core/kindlefill.c`)
 
@@ -30,7 +42,7 @@ KindleFill.app (SwiftUI + AppKit + IOKit)
 5. **Compute Safe Chunks (`kf_next_chunk_mb`):**
    - Stops once `remaining <= 8 MB` (where `remaining = free_mb - target_free_mb`).
    - Otherwise writes `min(chunk_mb, remaining - 4)`.
-   - Example with `11,200 MB` free and `target = 80 MB`: 21 chunks of `512 MB` + 1 final chunk of `364 MB` = `11,116 MB` written → **`84 MB` free** remaining.
+   - Example with `11,200 MB` free and `target = 80 MB`: 21 chunks of `512 MB` + 1 final chunk of `364 MB` = `11,116 MB` written -> **`84 MB` free** remaining.
 6. **Create Sparse Temp File (`kf_make_holey_file`):**
    - Opens `/tmp/kindlefill_<pid>_FILLER_NNN.dat` with `O_CREAT | O_EXCL | O_WRONLY` (`0600`) to prevent symlink races.
    - Calls `ftruncate(fd, bytes)` to set the exact file size in a single syscall without allocating real disk blocks on APFS.

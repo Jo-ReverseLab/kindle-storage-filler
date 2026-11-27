@@ -7,13 +7,6 @@ import Foundation
 import IOKit
 import IOKit.usb
 
-struct DetectedUSBKindle: Equatable {
-  let productName: String
-  let vendorID: Int
-  let productID: Int
-  let locationID: UInt32
-}
-
 enum PassiveUSBScanner {
   static let amazonVendorID = 0x1949
 
@@ -45,10 +38,18 @@ enum PassiveUSBScanner {
 
       let pid = intProperty(service, key: kUSBProductID) ?? 0
       let loc = UInt32(intProperty(service, key: "locationID") ?? 0)
+      var entryID: UInt64 = 0
+      IORegistryEntryGetRegistryEntryID(service, &entryID)
       let name = stringProperty(service, key: "USB Product Name")
         ?? stringProperty(service, key: kUSBProductString)
         ?? "Amazon Kindle"
-      return DetectedUSBKindle(productName: name, vendorID: vid, productID: pid, locationID: loc)
+      return DetectedUSBKindle(
+        productName: name,
+        vendorID: vid,
+        productID: pid,
+        locationID: loc,
+        registryEntryID: entryID
+      )
     }
     return nil
   }
