@@ -40,10 +40,13 @@ final class MTPWorkerRunner: @unchecked Sendable {
       )
     }
 
-    // 3. Development fallback relative to current directory
+    // 3. Development fallback relative to current directory. Debug builds only:
+    // a release build must never run a helper from wherever it was launched.
+    #if DEBUG
     let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
     candidates.append(cwd.appendingPathComponent("build/\(tool.rawValue)"))
     candidates.append(cwd.appendingPathComponent("mtp-core/\(tool.rawValue)"))
+    #endif
 
     for url in candidates {
       if fm.isExecutableFile(atPath: url.path) {
