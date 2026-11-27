@@ -10,8 +10,6 @@ import SwiftUI
 struct ContentView: View {
   @ObservedObject var vm: AppViewModel
 
-  private let dividerHeight: CGFloat = 12
-
   var body: some View {
     VStack(spacing: 12) {
       headerCard
@@ -63,76 +61,14 @@ struct ContentView: View {
 
   // MARK: - Resizable Split Area (Active Tab + Activity Log)
 
+  // The split state lives in ResizableSplit, so dragging the handle re-renders
+  // only the split container, not the whole window or the shared view model.
   private var resizableContentAndLogArea: some View {
-    GeometryReader { geo in
-      if vm.showLogDrawer {
-        let total = geo.size.height
-        let avail = max(1, total - dividerHeight)
-        let minTop = min(210, avail * 0.45)
-        let minLog = min(110, avail * 0.45)
-        let topHeight = min(max(avail * vm.splitFraction, minTop), avail - minLog)
-        let logHeight = max(minLog, avail - topHeight)
-
-        VStack(spacing: 0) {
-          activeTabContent
-            .frame(maxWidth: .infinity)
-            .frame(height: topHeight)
-
-          splitDividerHandle(availHeight: avail, minTop: minTop, minLog: minLog)
-
-          logDrawerCard(expanded: true)
-            .frame(maxWidth: .infinity)
-            .frame(height: logHeight)
-        }
-        .coordinateSpace(name: "kindlefillSplitArea")
-      } else {
-        VStack(spacing: 10) {
-          activeTabContent
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-          logDrawerCard(expanded: false)
-            .frame(maxWidth: .infinity)
-        }
-      }
+    ResizableSplit(showBottom: vm.showLogDrawer) {
+      activeTabContent
+    } bottom: {
+      logDrawerCard(expanded: vm.showLogDrawer)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-
-  private func splitDividerHandle(availHeight: CGFloat, minTop: CGFloat, minLog: CGFloat) -> some View {
-    ZStack {
-      Color.clear
-      HStack(spacing: 8) {
-        Rectangle()
-          .fill(Color.primary.opacity(vm.isHoveringDivider ? 0.18 : 0.08))
-          .frame(height: 1)
-        Capsule()
-          .fill(Color.secondary.opacity(vm.isHoveringDivider ? 0.85 : 0.45))
-          .frame(width: 38, height: 4)
-        Rectangle()
-          .fill(Color.primary.opacity(vm.isHoveringDivider ? 0.18 : 0.08))
-          .frame(height: 1)
-      }
-      .padding(.horizontal, 6)
-    }
-    .frame(height: dividerHeight)
-    .contentShape(Rectangle())
-    .onHover { hovering in
-      if hovering && !vm.isHoveringDivider {
-        vm.isHoveringDivider = true
-        NSCursor.resizeUpDown.push()
-      } else if !hovering && vm.isHoveringDivider {
-        vm.isHoveringDivider = false
-        NSCursor.pop()
-      }
-    }
-    .gesture(
-      DragGesture(minimumDistance: 1, coordinateSpace: .named("kindlefillSplitArea"))
-        .onChanged { value in
-          let clampedY = min(max(value.location.y, minTop), availHeight - minLog)
-          vm.splitFraction = clampedY / availHeight
-        }
-    )
-    .help("Drag up or down to resize the panel split")
   }
 
   @ViewBuilder
@@ -141,9 +77,9 @@ struct ContentView: View {
     case .fill:
       fillTabView
     case .clean:
-      cleanTabView
+      OverflowScrollContainer(minContentHeight: 280) { cleanTabView }
     case .inspect:
-      inspectTabView
+      OverflowScrollContainer(minContentHeight: 250) { inspectTabView }
     }
   }
 
@@ -613,7 +549,7 @@ struct ContentView: View {
       fileListView(
         entries: vm.cleanEntries,
         showDeletedState: true,
-        emptyPlaceholder: "Run Preview (Dry Run) to list matching FILLER_* and update*.bin files."
+        emptyPlaceholder: cleanPlaceholder
       )
     }
     .padding(14)
@@ -653,7 +589,7 @@ struct ContentView: View {
       fileListView(
         entries: vm.inspectEntries,
         showDeletedState: false,
-        emptyPlaceholder: "Click Inspect Kindle Root to view files and folders on your Kindle."
+        emptyPlaceholder: inspectPlaceholder
       )
     }
     .padding(14)
@@ -664,6 +600,20 @@ struct ContentView: View {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
     )
+  }
+
+  // Placeholder for an empty list: explains whether the action is still running,
+  // already ran without results, or has not been run yet.
+  private var cleanPlaceholder: String {
+    if case .clean = vm.activeAction, vm.isRunning { return "Scanning Kindle root…" }
+    if vm.cleanSummary != nil { return "No matching FILLER_* or update*.bin files found." }
+    return "Run Preview (Dry Run) to list matching FILLER_* and update*.bin files."
+  }
+
+  private var inspectPlaceholder: String {
+    if case .inspect = vm.activeAction, vm.isRunning { return "Scanning Kindle root…" }
+    if vm.inspectSummary != nil { return "The Kindle root contains no files or folders." }
+    return "Click Inspect Kindle Root to view files and folders on your Kindle."
   }
 
   private func fileListView(
@@ -841,6 +791,158 @@ struct ContentView: View {
     case .warning: return .orange
     case .error: return .red
     case .detail: return .secondary
+    }
+  }
+}
+
+// MARK: - Resizable Split
+
+/// Vertical split between the active mode pane and the Activity Log.
+/// Drag and hover state live here, not on AppViewModel, so dragging the handle
+/// re-renders only this container instead of the whole window.
+private struct ResizableSplit<Top: View, Bottom: View>: View {
+  let showBottom: Bool
+  let top: Top
+  let bottom: Bottom
+
+  @AppStorage("kindlefill.splitFraction") private var splitFraction: Double = 0.62
+  @State private var dragStartTop: CGFloat?
+  @State private var isHovering = false
+  @State private var cursorPushed = false
+
+  private let dividerHeight: CGFloat = 12
+  private let collapsedGap: CGFloat = 10
+
+  init(showBottom: Bool, @ViewBuilder top: () -> Top, @ViewBuilder bottom: () -> Bottom) {
+    self.showBottom = showBottom
+    self.top = top()
+    self.bottom = bottom()
+  }
+
+  private struct Metrics {
+    let avail: CGFloat
+    let top: CGFloat
+    let log: CGFloat
+    let minTop: CGFloat
+    let minLog: CGFloat
+  }
+
+  private func metrics(total: CGFloat) -> Metrics {
+    let avail = max(1, total - dividerHeight)
+    let minTop = min(210, avail * 0.45)
+    let minLog = min(110, avail * 0.45)
+    let top = min(max(avail * CGFloat(splitFraction), minTop), avail - minLog)
+    return Metrics(avail: avail, top: top, log: max(minLog, avail - top), minTop: minTop, minLog: minLog)
+  }
+
+  var body: some View {
+    GeometryReader { geo in
+      let m = metrics(total: geo.size.height)
+      VStack(spacing: 0) {
+        // One pane instance for both log states, so toggling the log keeps
+        // the pane's scroll positions instead of rebuilding it.
+        top
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .frame(height: showBottom ? m.top : nil)
+
+        if showBottom {
+          handle(metrics: m)
+        } else {
+          Color.clear.frame(height: collapsedGap)
+        }
+
+        bottom
+          .frame(maxWidth: .infinity)
+          .frame(height: showBottom ? m.log : nil)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var highlighted: Bool { isHovering || dragStartTop != nil }
+
+  private func handle(metrics m: Metrics) -> some View {
+    ZStack {
+      Color.clear
+      HStack(spacing: 8) {
+        Rectangle()
+          .fill(Color.primary.opacity(highlighted ? 0.18 : 0.08))
+          .frame(height: 1)
+        Capsule()
+          .fill(Color.secondary.opacity(highlighted ? 0.85 : 0.45))
+          .frame(width: 38, height: 4)
+        Rectangle()
+          .fill(Color.primary.opacity(highlighted ? 0.18 : 0.08))
+          .frame(height: 1)
+      }
+      .padding(.horizontal, 6)
+    }
+    .frame(height: dividerHeight)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      isHovering = hovering
+      updateCursor(active: hovering || dragStartTop != nil)
+    }
+    .onDisappear {
+      // The handle can vanish while hovered or dragged; never leave the cursor pushed.
+      isHovering = false
+      dragStartTop = nil
+      updateCursor(active: false)
+    }
+    .gesture(
+      // Global space: the handle moves during the drag, so local translation would drift.
+      DragGesture(minimumDistance: 1, coordinateSpace: .global)
+        .onChanged { value in
+          // Move relative to the grab point so the divider does not jump on drag start.
+          let start = dragStartTop ?? m.top
+          if dragStartTop == nil {
+            dragStartTop = start
+            updateCursor(active: true)
+          }
+          let newTop = min(max(start + value.translation.height, m.minTop), m.avail - m.minLog)
+          splitFraction = Double(newTop / m.avail)
+        }
+        .onEnded { _ in
+          dragStartTop = nil
+          updateCursor(active: isHovering)
+        }
+    )
+    .help("Drag up or down to resize the panel split")
+  }
+
+  /// Keeps exactly one resize cursor on the NSCursor stack while hovered or dragging.
+  private func updateCursor(active: Bool) {
+    if active && !cursorPushed {
+      NSCursor.resizeUpDown.push()
+      cursorPushed = true
+    } else if !active && cursorPushed {
+      NSCursor.pop()
+      cursorPushed = false
+    }
+  }
+}
+
+// MARK: - Overflow Scroll Container
+
+/// Fills its slot normally. When the slot is shorter than `minContentHeight`,
+/// keeps the content at that height and makes it scroll, so no control is clipped
+/// or drawn under the Activity Log.
+private struct OverflowScrollContainer<Content: View>: View {
+  let minContentHeight: CGFloat
+  let content: Content
+
+  init(minContentHeight: CGFloat, @ViewBuilder content: () -> Content) {
+    self.minContentHeight = minContentHeight
+    self.content = content()
+  }
+
+  var body: some View {
+    GeometryReader { geo in
+      ScrollView(.vertical) {
+        content
+          .frame(width: geo.size.width, height: max(geo.size.height, minContentHeight))
+      }
+      .scrollDisabled(geo.size.height >= minContentHeight)
     }
   }
 }
