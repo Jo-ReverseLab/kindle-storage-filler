@@ -6,6 +6,13 @@ Native macOS GUI app and single-session MTP CLI tools to fill modern Kindle stor
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
+    <img src="docs/images/screenshot-light.png" alt="KindleFill main window with Fill Storage, Clean Up and Inspect modes and the Activity Log" width="600">
+  </picture>
+</p>
+
 > **Warning:** Modifying your Kindle or jailbreaking it goes against Amazon's terms of use and carries a small risk of bricking your device. This software is provided as-is without warranty (see [LICENSE](LICENSE)). Always check current instructions on [kindlemodding.org](https://kindlemodding.org/jailbreaking/prevent-auto-update/).
 
 ## Why this exists

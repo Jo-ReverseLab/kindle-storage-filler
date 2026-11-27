@@ -34,6 +34,9 @@ PRIVACY_PATTERNS = [
     ("Unresolved TODO/FIXME", re.compile(r"\b(?:TODO|FIXME|XXX)\b")),
 ]
 
+ALLOWED_MEDIA_DIR = "docs/images/"
+ALLOWED_MEDIA_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif"}
+
 MACH_O_MAGICS = {
     b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf",
     b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
@@ -68,6 +71,10 @@ def audit(root: Path) -> int:
 
             if fname == ".DS_Store" or fname.startswith(".env"):
                 findings.append(f"[HYGIENE] Stray local file: {rel}")
+
+            # Documentation screenshots are the only binaries allowed in the repo.
+            if rel.startswith(ALLOWED_MEDIA_DIR) and fpath.suffix.lower() in ALLOWED_MEDIA_EXTENSIONS:
+                continue
 
             if fpath.suffix.lower() in FORBIDDEN_EXTENSIONS:
                 findings.append(f"[BINARY/FORBIDDEN] Disallowed extension: {rel}")
