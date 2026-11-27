@@ -35,7 +35,7 @@ Kindles from the **11th generation onward** (including the **Kindle Colorsoft**)
 - **Xcode Command Line Tools** (`xcode-select --install`)
 - **`libmtp` via [Homebrew](https://brew.sh)**:
   ```bash
-  brew install libmtp
+  brew install libmtp   # or: brew bundle (uses the included Brewfile)
   ```
 
 ## Quick Start
@@ -100,7 +100,16 @@ Read the full technical walkthrough in [docs/how-it-works.md](docs/how-it-works.
 ```bash
 make test    # Runs pure-C unit tests, Swift event parser tests, and CLI smoke tests
 make audit   # Checks repo for secrets, sensitive paths, and stray binaries
+make lint    # Checks Swift sources with swift-format (bundled with Xcode)
+make format  # Formats Swift sources with swift-format
 make clean   # Removes build/ artifacts
+```
+
+Optional pre-commit hooks block commits that contain secrets or private keys and keep formatting consistent:
+
+```bash
+brew install pre-commit
+pre-commit install
 ```
 
 ## Troubleshooting
@@ -111,6 +120,10 @@ make clean   # Removes build/ artifacts
 | `2` | Device busy / cannot open | Quit OpenMTP, Android File Transfer, MacDroid, or Image Capture, then replug and retry. |
 | `3` | No storage info | Unlock the Kindle screen and ensure it is in USB/MTP mode, then replug. |
 | `5` | Transfer interrupted | Unplug and replug USB, wait for **Ready**, and click **Fill Kindle Storage** again — numbering resumes automatically. |
+
+## Contributing
+
+Bug reports and pull requests are welcome. Please read the [contributing guide](https://github.com/Jo-ReverseLab/.github/blob/main/CONTRIBUTING.md) first, and report security issues privately as described in the [security policy](https://github.com/Jo-ReverseLab/.github/blob/main/SECURITY.md).
 
 ## License
 
