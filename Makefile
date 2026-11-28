@@ -28,7 +28,7 @@ help:
 
 cli: $(addprefix $(BUILD_DIR)/,$(TOOLS))
 
-$(BUILD_DIR)/%: mtp-core/%.c mtp-core/kindle_common.h
+$(BUILD_DIR)/%: mtp-core/%.c mtp-core/kindle_common.h mtp-core/kindle_ums.h
 	@mkdir -p $(BUILD_DIR)
 	cc $(CFLAGS) $< -o $@ $(LDFLAGS)
 
@@ -53,6 +53,10 @@ test: cli
 	./$(BUILD_DIR)/kindlels --help >/dev/null 2>&1
 	@./$(BUILD_DIR)/kindlefill --target-mb 5 --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
 	@./$(BUILD_DIR)/kindlefill --chunk-mb 9999 --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
+	@./$(BUILD_DIR)/kindlefill --mount / --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
+	@./$(BUILD_DIR)/kindleclean --mount / --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
+	@./$(BUILD_DIR)/kindlels --mount / --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
+	@./$(BUILD_DIR)/kindlels --mount /tmp --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
 	@echo "All tests passed."
 
 audit:

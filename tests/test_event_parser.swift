@@ -113,6 +113,37 @@ struct EventParserTests {
       "non-event ignored"
     )
 
+    // 8. UMS storage event & USB transport models
+    expect(
+      WorkerEventParser.parse(line: "EVENT:STORAGE\tid=ums\tfree_mb=13469\tmax_mb=13830")
+        == .storage(phase: nil, id: "ums", freeMB: 13469, maxMB: 13830),
+      "ums storage parse"
+    )
+    let umsKindle = DetectedUSBKindle(
+      productName: "Internal Storage",
+      vendorID: 0x1949,
+      productID: 0x0324,
+      locationID: 1,
+      registryEntryID: 42,
+      transport: .usbMassStorage(mountPath: "/Volumes/Kindle"),
+      firmwareVersion: "Kindle 5.19.2 (467076 040)"
+    )
+    expect(umsKindle.transport.isUMS == true, "ums transport flag")
+    expect(umsKindle.transport.mountPath == "/Volumes/Kindle", "ums mount path")
+    expect(umsKindle.displayName == "Kindle 5.19.2 (467076 040)", "ums display name with firmware")
+    expect(DeviceConnectionState.ready(umsKindle).isUMS == true, "connection state isUMS")
+
+    let umsFallback = DetectedUSBKindle(
+      productName: "Internal Storage",
+      vendorID: 0x1949,
+      productID: 0x0324,
+      locationID: 1,
+      registryEntryID: 43,
+      transport: .usbMassStorage(mountPath: nil),
+      firmwareVersion: nil
+    )
+    expect(umsFallback.displayName == "Kindle (USB Mass Storage)", "ums display fallback")
+
     print("All Swift WorkerEventParser unit tests passed.")
   }
 }

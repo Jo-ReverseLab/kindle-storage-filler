@@ -1,14 +1,17 @@
 // USBDeviceMonitor.swift - Passive IORegistry check for Amazon Kindle USB devices.
-// Never opens a USB interface or MTP session (important for Colorsoft USB stability).
+// Never opens a USB interface or MTP session (important for Colorsoft USB stability),
+// and distinguishes MTP Kindles from USB Mass Storage (UMS) Kindles mounted under /Volumes/.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Jo-ReverseLab
 
+import Darwin
 import Foundation
 import IOKit
 import IOKit.usb
 
 enum PassiveUSBScanner {
   static let amazonVendorID = 0x1949
+  private static let usbMassStorageInterfaceClass = 8
 
   static func findConnectedKindle() -> DetectedUSBKindle? {
     let classes = ["IOUSBHostDevice", kIOUSBDeviceClassName]
@@ -44,15 +47,118 @@ enum PassiveUSBScanner {
         stringProperty(service, key: "USB Product Name")
         ?? stringProperty(service, key: kUSBProductString)
         ?? "Amazon Kindle"
+
+      let (transport, firmware) = inspectTransport(for: service)
+
       return DetectedUSBKindle(
         productName: name,
         vendorID: vid,
         productID: pid,
         locationID: loc,
-        registryEntryID: entryID
+        registryEntryID: entryID,
+        transport: transport,
+        firmwareVersion: firmware
       )
     }
     return nil
+  }
+
+  /// Passively walks IOService children of the USB device to detect USB Mass Storage
+  /// (bInterfaceClass == 8 / IOMedia BSD Name) and resolve its mounted /Volumes/ path.
+  private static func inspectTransport(for usbService: io_registry_entry_t) -> (USBTransportMode, String?) {
+    var isMassStorage = false
+    var bsdNames: [String] = []
+
+    var childIter: io_iterator_t = 0
+    let kr = IORegistryEntryCreateIterator(
+      usbService,
+      kIOServicePlane,
+      IOOptionBits(kIORegistryIterateRecursively),
+      &childIter
+    )
+    if kr == KERN_SUCCESS {
+      defer { IOObjectRelease(childIter) }
+      while true {
+        let child = IOIteratorNext(childIter)
+        if child == 0 { break }
+        defer { IOObjectRelease(child) }
+
+        if let ifaceClass = intProperty(child, key: "bInterfaceClass"),
+          ifaceClass == usbMassStorageInterfaceClass
+        {
+          isMassStorage = true
+        }
+        if let bsd = stringProperty(child, key: "BSD Name"), !bsd.isEmpty {
+          bsdNames.append(bsd)
+        }
+      }
+    }
+
+    if !isMassStorage && bsdNames.isEmpty {
+      return (.mtp, nil)
+    }
+
+    let mountPath = resolveMountPath(forBSDNames: bsdNames)
+    let firmware = mountPath.flatMap { readFirmwareVersion(atMountPath: $0) }
+    return (.usbMassStorage(mountPath: mountPath), firmware)
+  }
+
+  private static func resolveMountPath(forBSDNames bsdNames: [String]) -> String? {
+    guard !bsdNames.isEmpty else { return nil }
+
+    let count = getfsstat(nil, 0, MNT_NOWAIT)
+    guard count > 0 else { return nil }
+
+    var mounts = Array(repeating: statfs(), count: Int(count))
+    let bufSize = Int32(mounts.count * MemoryLayout<statfs>.stride)
+    let actual = mounts.withUnsafeMutableBufferPointer { ptr in
+      getfsstat(ptr.baseAddress, bufSize, MNT_NOWAIT)
+    }
+    guard actual > 0 else { return nil }
+
+    for idx in 0..<Int(actual) {
+      let fs = mounts[idx]
+      let mntFrom = cString(from: fs.f_mntfromname)
+      let mntOn = cString(from: fs.f_mntonname)
+      guard mntOn.hasPrefix("/Volumes/") else { continue }
+
+      let matchesBSD = bsdNames.contains { bsd in
+        let devPath = "/dev/\(bsd)"
+        return mntFrom == devPath || mntFrom.hasPrefix("\(devPath)s")
+      }
+      guard matchesBSD else { continue }
+
+      if isValidKindleRoot(mntOn) {
+        return mntOn
+      }
+    }
+    return nil
+  }
+
+  private static func isValidKindleRoot(_ mountPath: String) -> Bool {
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    let docsPath = (mountPath as NSString).appendingPathComponent("documents")
+    let sysPath = (mountPath as NSString).appendingPathComponent("system")
+    return fm.fileExists(atPath: docsPath, isDirectory: &isDir) && isDir.boolValue
+      && fm.fileExists(atPath: sysPath, isDirectory: &isDir) && isDir.boolValue
+  }
+
+  private static func readFirmwareVersion(atMountPath mountPath: String) -> String? {
+    let versionPath = (mountPath as NSString).appendingPathComponent("system/version.txt")
+    guard let raw = try? String(contentsOfFile: versionPath, encoding: .utf8) else {
+      return nil
+    }
+    let firstLine = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  private static func cString<T>(from tuple: T) -> String {
+    withUnsafeBytes(of: tuple) { raw in
+      let bytes = raw.prefix { $0 != 0 }
+      return String(decoding: bytes, as: UTF8.self)
+    }
   }
 
   private static func intProperty(_ service: io_registry_entry_t, key: String) -> Int? {

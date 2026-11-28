@@ -57,14 +57,30 @@ final class AppViewModel: ObservableObject {
   // MARK: - Private Infrastructure
   private let runner = MTPWorkerRunner()
   private let sleepInhibitor = SleepInhibitor()
+  private let logFileURL: URL?
+  private let fileLogFormatter: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime]
+    f.timeZone = .current
+    return f
+  }()
   private var pollTimer: Timer?
   private var lastActiveEntryID: UInt64 = 0
   private var lastActiveModelName: String = "Kindle"
+  private var lastActiveTransport: USBTransportMode = .mtp
   private var sessionStartedAt: Date?
   private var lastReceivedError: Bool = false
   private var pollTickCount: Int = 0
 
   init() {
+    if let libDir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+      let logDir = libDir.appendingPathComponent("Logs/KindleFill", isDirectory: true)
+      try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+      self.logFileURL = logDir.appendingPathComponent("kindlefill.log")
+    } else {
+      self.logFileURL = nil
+    }
+    writeFileLogLine("=== KindleFill session started ===")
     refreshEnvironment()
     startPassiveMonitoring()
   }
@@ -75,6 +91,27 @@ final class AppViewModel: ObservableObject {
     !isRunning && connectionState.isReady
   }
 
+  var activeTransport: USBTransportMode? {
+    if isRunning {
+      return lastActiveTransport
+    }
+    if let usb = connectionState.activeKindle {
+      return usb.transport
+    }
+    if case .replugRequired = connectionState {
+      return .mtp
+    }
+    return nil
+  }
+
+  var activeTransportIsUMS: Bool {
+    activeTransport?.isUMS == true
+  }
+
+  var showConflictingAppsBanner: Bool {
+    !conflictingApps.isEmpty && !activeTransportIsUMS
+  }
+
   var headerTitle: String {
     if isRunning {
       return mtpModelName ?? lastActiveModelName
@@ -82,8 +119,10 @@ final class AppViewModel: ObservableObject {
     switch connectionState {
     case .disconnected:
       return "No Kindle Connected"
+    case .mounting(let usb):
+      return "\(usb.displayName) — Mounting…"
     case .ready(let usb):
-      return "\(mtpModelName ?? usb.productName) — Ready"
+      return "\(mtpModelName ?? usb.displayName) — Ready"
     case .replugRequired(_, let sawUnplug, _):
       return sawUnplug ? "Kindle Unplugged — Plug Back In" : "MTP Disconnected — Replug Kindle"
     }
@@ -95,9 +134,14 @@ final class AppViewModel: ObservableObject {
     }
     switch connectionState {
     case .disconnected:
-      return "Plug your Kindle in over USB and unlock the screen."
-    case .ready:
-      return "Fresh USB connection detected. Ready for one MTP session."
+      return "Plug your Kindle in over USB (MTP or USB Mass Storage) and unlock the screen."
+    case .mounting:
+      return "Kindle USB Mass Storage detected — waiting for macOS to mount /Volumes/Kindle…"
+    case .ready(let usb):
+      if case .usbMassStorage(let path?) = usb.transport {
+        return "USB Mass Storage mounted at \(path). Ready — no replug needed between actions."
+      }
+      return "Fresh MTP USB connection detected. Ready for one MTP session."
     case .replugRequired(_, let sawUnplug, _):
       if sawUnplug {
         return "USB disconnected. Plug the cable back in to automatically unlock the next action."
@@ -149,20 +193,40 @@ final class AppViewModel: ObservableObject {
     switch connectionState {
     case .disconnected:
       if let found {
-        connectionState = .ready(found)
-        lastActiveEntryID = found.registryEntryID
-        lastActiveModelName = found.productName
-        errorBanner = nil
-        appendLog(.info, "Kindle detected on USB: \(found.productName) (ready for one MTP session).")
+        applyDetectedKindle(found, reconnected: false)
+      }
+
+    case .mounting(let previous):
+      if let found {
+        if case .usbMassStorage(let path?) = found.transport {
+          connectionState = .ready(found)
+          lastActiveEntryID = found.registryEntryID
+          lastActiveModelName = found.displayName
+          lastActiveTransport = found.transport
+          errorBanner = nil
+          appendLog(.success, "Kindle volume mounted at \(path) (\(found.displayName)) — ready.")
+        } else if !found.transport.isUMS {
+          applyDetectedKindle(found, reconnected: false)
+        } else if found.registryEntryID != previous.registryEntryID {
+          connectionState = .mounting(found)
+        }
+      } else {
+        connectionState = .disconnected
+        mtpModelName = nil
+        appendLog(.detail, "Kindle disconnected from USB.")
       }
 
     case .ready(let previous):
       if let found {
-        if found.registryEntryID != previous.registryEntryID {
+        if case .usbMassStorage(nil) = found.transport {
+          connectionState = .mounting(found)
+          appendLog(.detail, "Kindle volume unmounted — waiting for remount...")
+        } else if found.registryEntryID != previous.registryEntryID || found.transport != previous.transport {
           connectionState = .ready(found)
           lastActiveEntryID = found.registryEntryID
-          lastActiveModelName = found.productName
-          appendLog(.info, "Fresh USB connection detected: \(found.productName).")
+          lastActiveModelName = found.displayName
+          lastActiveTransport = found.transport
+          appendLog(.info, "Updated USB connection: \(usbDescription(found)).")
         }
       } else {
         connectionState = .disconnected
@@ -172,14 +236,15 @@ final class AppViewModel: ObservableObject {
 
     case .replugRequired(let modelName, let sawUnplug, let previousEntryID):
       if let found {
-        // Automatically unlock as soon as the Kindle was unplugged and plugged back in
-        // OR re-enumerated with a new kernel registryEntryID.
-        if sawUnplug || found.registryEntryID != previousEntryID {
+        if found.transport.isUMS {
+          applyDetectedKindle(found, reconnected: true)
+        } else if sawUnplug || found.registryEntryID != previousEntryID {
           connectionState = .ready(found)
           lastActiveEntryID = found.registryEntryID
-          lastActiveModelName = found.productName
+          lastActiveModelName = found.displayName
+          lastActiveTransport = found.transport
           errorBanner = nil
-          appendLog(.success, "Kindle reconnected (\(found.productName)) — ready for next MTP session.")
+          appendLog(.success, "Kindle reconnected (\(found.displayName)) — ready for next MTP session.")
         }
       } else if !sawUnplug {
         connectionState = .replugRequired(
@@ -192,12 +257,52 @@ final class AppViewModel: ObservableObject {
     }
   }
 
+  private func applyDetectedKindle(_ found: DetectedUSBKindle, reconnected: Bool) {
+    lastActiveEntryID = found.registryEntryID
+    lastActiveModelName = found.displayName
+    lastActiveTransport = found.transport
+    errorBanner = nil
+    switch found.transport {
+    case .mtp:
+      connectionState = .ready(found)
+      appendLog(
+        reconnected ? .success : .info,
+        "Kindle detected on USB: \(usbDescription(found)) (ready for one MTP session)."
+      )
+    case .usbMassStorage(let path?):
+      connectionState = .ready(found)
+      appendLog(
+        reconnected ? .success : .info,
+        "Kindle detected on USB Mass Storage at \(path): \(found.displayName) (ready)."
+      )
+    case .usbMassStorage(nil):
+      connectionState = .mounting(found)
+      appendLog(.info, "Kindle USB Mass Storage detected (\(found.productName)) — waiting for macOS mount...")
+    }
+  }
+
+  private func usbDescription(_ usb: DetectedUSBKindle) -> String {
+    switch usb.transport {
+    case .mtp:
+      return "\(usb.displayName) [MTP, PID 0x\(String(format: "%04X", usb.productID))]"
+    case .usbMassStorage(let path?):
+      return "\(usb.displayName) [USB Mass Storage: \(path), PID 0x\(String(format: "%04X", usb.productID))]"
+    case .usbMassStorage(nil):
+      return "\(usb.displayName) [USB Mass Storage (mounting), PID 0x\(String(format: "%04X", usb.productID))]"
+    }
+  }
+
   func allowRetryWithoutReplug() {
     guard !isRunning else { return }
     if let found = PassiveUSBScanner.findConnectedKindle() {
-      connectionState = .ready(found)
+      if case .usbMassStorage(nil) = found.transport {
+        connectionState = .mounting(found)
+      } else {
+        connectionState = .ready(found)
+      }
       lastActiveEntryID = found.registryEntryID
-      lastActiveModelName = found.productName
+      lastActiveModelName = found.displayName
+      lastActiveTransport = found.transport
       appendLog(.warning, "Manual override enabled: trying next session without replugging USB.")
     } else {
       connectionState = .disconnected
@@ -217,22 +322,33 @@ final class AppViewModel: ObservableObject {
 
   // MARK: - Actions
 
+  private func activeMountArguments() -> [String] {
+    if case .ready(let usb) = connectionState, let mountPath = usb.transport.mountPath {
+      return ["--mount", mountPath]
+    }
+    return []
+  }
+
   func startFill() {
     guard canStartAction else { return }
+    let mountArgs = activeMountArguments()
     resetRunState(for: .fill(targetMB: targetFreeMB, chunkMB: chunkSizeMB))
     lastFillSummary = nil
 
-    let args = [
+    var args = [
       "--target-mb", "\(targetFreeMB)",
       "--chunk-mb", "\(chunkSizeMB)",
       "--machine-output",
     ]
-    appendLog(.info, "Starting single-session fill (target: ~\(targetFreeMB) MB free, chunk: \(chunkSizeMB) MB).")
+    args.append(contentsOf: mountArgs)
+    let modeText = lastActiveTransport.isUMS ? "USB Mass Storage" : "single-session MTP"
+    appendLog(.info, "Starting \(modeText) fill (target: ~\(targetFreeMB) MB free, chunk: \(chunkSizeMB) MB).")
     launchWorker(tool: .fill, arguments: args)
   }
 
   func startClean(dryRun: Bool) {
     guard canStartAction else { return }
+    let mountArgs = activeMountArguments()
     resetRunState(for: .clean(dryRun: dryRun))
     cleanEntries.removeAll()
     cleanSummary = nil
@@ -241,6 +357,7 @@ final class AppViewModel: ObservableObject {
     if dryRun {
       args.append("--dry-run")
     }
+    args.append(contentsOf: mountArgs)
     appendLog(
       .info, dryRun ? "Starting cleanup preview (dry run)..." : "Starting cleanup of FILLER_* and update*.bin files...")
     launchWorker(tool: .clean, arguments: args)
@@ -248,12 +365,16 @@ final class AppViewModel: ObservableObject {
 
   func startInspect() {
     guard canStartAction else { return }
+    let mountArgs = activeMountArguments()
     resetRunState(for: .inspect)
     inspectEntries.removeAll()
     inspectSummary = nil
 
-    appendLog(.info, "Inspecting Kindle root directory in one MTP session...")
-    launchWorker(tool: .list, arguments: ["--machine-output"])
+    var args = ["--machine-output"]
+    args.append(contentsOf: mountArgs)
+    let modeText = lastActiveTransport.isUMS ? "USB Mass Storage" : "one MTP session"
+    appendLog(.info, "Inspecting Kindle root directory via \(modeText)...")
+    launchWorker(tool: .list, arguments: args)
   }
 
   func cancelCurrentOperation() {
@@ -270,6 +391,7 @@ final class AppViewModel: ObservableObject {
       runner.cancel()
     }
     sleepInhibitor.stop()
+    writeFileLogLine("=== KindleFill session ended ===")
   }
 
   func clearLogs() {
@@ -283,12 +405,18 @@ final class AppViewModel: ObservableObject {
     appendLog(.detail, "Log copied to clipboard.")
   }
 
+  func revealLogFileInFinder() {
+    guard let logFileURL else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([logFileURL])
+  }
+
   // MARK: - Worker Execution
 
   private func resetRunState(for action: WorkerAction) {
     if case .ready(let usb) = connectionState {
       lastActiveEntryID = usb.registryEntryID
-      lastActiveModelName = usb.productName
+      lastActiveModelName = usb.displayName
+      lastActiveTransport = usb.transport
     }
     isRunning = true
     activeAction = action
@@ -307,7 +435,10 @@ final class AppViewModel: ObservableObject {
     updateArtifactsDetected = 0
     sessionStartedAt = Date()
     statusHeadline = action.displayTitle
-    statusDetail = "Looking for Kindle over MTP..."
+    statusDetail =
+      lastActiveTransport.isUMS
+      ? "Opening mounted Kindle volume..."
+      : "Looking for Kindle over MTP..."
 
     if keepMacAwake {
       sleepInhibitor.start(reason: "KindleFill: \(action.displayTitle)")
@@ -435,10 +566,13 @@ final class AppViewModel: ObservableObject {
       statusHeadline = "Fill Complete"
       statusDetail = summary
       appendLog(.success, summary)
+      let nextStepNote =
+        lastActiveTransport.isUMS
+        ? "Remember to eject the Kindle volume in Finder before unplugging USB."
+        : "Note: Modern MTP Kindles disconnect after each action. Unplug and replug the USB cable before running another action."
       presentCompletionPopup(
         title: "Kindle Storage Fill Complete",
-        message:
-          "\(summary)\n\nNote: Modern Kindles disconnect MTP after each action. Unplug and replug the USB cable before running another action."
+        message: "\(summary)\n\n\(nextStepNote)"
       )
 
     case .fileFound(let filename, let itemID, let sizeBytes, let kind):
@@ -469,9 +603,13 @@ final class AppViewModel: ObservableObject {
       statusHeadline = dryRun ? "Preview Complete" : "Cleanup Complete"
       statusDetail = summary
       appendLog(failed == 0 ? .success : .warning, summary)
+      let cleanNextNote =
+        lastActiveTransport.isUMS
+        ? "USB Mass Storage stays connected — you can run the next action immediately or eject in Finder."
+        : "Unplug and replug the USB cable before starting the next action."
       presentCompletionPopup(
         title: dryRun ? "Cleanup Preview Complete" : "Cleanup Complete",
-        message: "\(summary)\n\nUnplug and replug the USB cable before starting the next action."
+        message: "\(summary)\n\n\(cleanNextNote)"
       )
 
     case .entry(let filename, let itemID, let sizeBytes, let kind):
@@ -485,19 +623,27 @@ final class AppViewModel: ObservableObject {
       statusHeadline = "Inspection Complete"
       statusDetail = summary
       appendLog(.success, summary)
+      let lsNextNote =
+        lastActiveTransport.isUMS
+        ? "USB Mass Storage stays connected — no replug needed before running Fill or Clean Up."
+        : "Unplug and replug the USB cable before starting the next action."
       presentCompletionPopup(
         title: "Device Inspection Complete",
-        message: "\(summary)\n\nUnplug and replug the USB cable before starting the next action."
+        message: "\(summary)\n\n\(lsNextNote)"
       )
 
     case .cancelled:
       statusHeadline = "Cancelled"
       statusDetail = "Operation stopped cleanly and temporary files were removed."
       appendLog(.warning, statusDetail)
+      let cancelNextNote =
+        lastActiveTransport.isUMS
+        ? "You can resume immediately — numbering continues automatically."
+        : "Unplug and replug the USB cable before resuming — numbering continues automatically."
       presentCompletionPopup(
         title: "Operation Cancelled",
         message:
-          "The transfer was stopped cleanly and temporary files were removed.\n\nUnplug and replug the USB cable before resuming — numbering continues automatically."
+          "The transfer was stopped cleanly and incomplete files were removed.\n\n\(cancelNextNote)"
       )
 
     case .error(let code, let message):
@@ -525,15 +671,24 @@ final class AppViewModel: ObservableObject {
     isRunning = false
     sleepInhibitor.stop()
 
-    // Automatically mark the device as disconnected/replug-required after ANY MTP
-    // session (or failed MTP attempt), because Colorsoft / 11th+ gen Kindles drop
-    // their MTP endpoint once a session ends.
     let currentUSB = PassiveUSBScanner.findConnectedKindle()
-    if status == 1 && currentUSB == nil {
+    if lastActiveTransport.isUMS {
+      // USB Mass Storage stays mounted across actions — no replug required.
+      if let currentUSB {
+        if case .usbMassStorage(nil) = currentUSB.transport {
+          connectionState = .mounting(currentUSB)
+        } else {
+          connectionState = .ready(currentUSB)
+        }
+      } else {
+        connectionState = .disconnected
+        mtpModelName = nil
+      }
+    } else if status == 1 && currentUSB == nil {
       connectionState = .disconnected
     } else if status != 2 {
-      // For exit 0 (completed), 3, 5 (interrupted), 130 (cancelled), or 1 while still plugged in:
-      // require a fresh unplug + replug before enabling the next action.
+      // Automatically mark MTP devices as replug-required after ANY session (or failed
+      // MTP attempt), because Colorsoft / modern MTP Kindles drop their MTP endpoint.
       let entryID = currentUSB?.registryEntryID ?? lastActiveEntryID
       connectionState = .replugRequired(
         modelName: mtpModelName ?? lastActiveModelName,
@@ -583,10 +738,10 @@ final class AppViewModel: ObservableObject {
     case 1:
       return ErrorBanner(
         code: code,
-        title: "No Kindle MTP Device Found",
+        title: "No Kindle Device Found",
         message: message,
         hint:
-          "Unplug the USB cable, plug it back in fresh, unlock the Kindle screen, and wait for the green Ready badge."
+          "Unplug the USB cable, plug it back in fresh, unlock the Kindle screen, and wait for the green Ready badge (MTP or /Volumes/Kindle)."
       )
     case 2:
       return ErrorBanner(
@@ -600,15 +755,17 @@ final class AppViewModel: ObservableObject {
         code: code,
         title: "Storage Unavailable",
         message: message,
-        hint: "Make sure the Kindle is awake/unlocked and in USB/MTP mode, then replug."
+        hint: "Make sure the Kindle is awake/unlocked and mounted or in MTP mode, then retry."
       )
     case 5:
       return ErrorBanner(
         code: code,
-        title: "MTP Transfer Interrupted",
+        title: "Transfer Interrupted",
         message: message,
         hint:
-          "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
+          lastActiveTransport.isUMS
+          ? "Make sure /Volumes/Kindle is still mounted, then click Fill Kindle Storage again — numbering resumes automatically."
+          : "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
       )
     default:
       return ErrorBanner(
@@ -621,9 +778,33 @@ final class AppViewModel: ObservableObject {
   }
 
   private func appendLog(_ level: LogLevel, _ message: String) {
-    logs.append(LogEntry(timestamp: Date(), level: level, message: message))
+    let entry = LogEntry(timestamp: Date(), level: level, message: message)
+    logs.append(entry)
     if logs.count > 400 {
       logs.removeFirst(logs.count - 400)
+    }
+    let tag: String
+    switch level {
+    case .info: tag = "INFO"
+    case .success: tag = "OK"
+    case .warning: tag = "WARN"
+    case .error: tag = "ERROR"
+    case .detail: tag = "DETAIL"
+    }
+    writeFileLogLine("[\(fileLogFormatter.string(from: entry.timestamp))] [\(tag)] \(message)")
+  }
+
+  private func writeFileLogLine(_ line: String) {
+    guard let logFileURL, let data = "\(line)\n".data(using: .utf8) else { return }
+    let fm = FileManager.default
+    if !fm.fileExists(atPath: logFileURL.path) {
+      fm.createFile(atPath: logFileURL.path, contents: data)
+      return
+    }
+    if let handle = try? FileHandle(forWritingTo: logFileURL) {
+      defer { try? handle.close() }
+      _ = try? handle.seekToEnd()
+      try? handle.write(contentsOf: data)
     }
   }
 }

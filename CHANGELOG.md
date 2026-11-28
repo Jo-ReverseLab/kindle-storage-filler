@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Full **USB Mass Storage (UMS)** support alongside MTP across `KindleFill.app` and all three C CLI tools (`kindlefill`, `kindleclean`, `kindlels`), enabling Kindles that mount under `/Volumes/Kindle`. Tested on Kindle Paperwhite 11th generation (firmware 5.19.2) and Kindle 11th generation 2022 (firmware 5.19.2.0.1).
+- New `mtp-core/kindle_ums.h` module with strict Kindle mount validation (`documents/` + `system/` on a separate filesystem), auto-discovery via `getfsstat()`, `--mount <path>` CLI option, and 1 MiB streaming FAT32 filler writes with `fsync()` and clean `SIGTERM` cancellation.
+- Passive IORegistry transport detection (`MTP` vs `USB DRIVE`) in `USBDeviceMonitor.swift`, firmware version readout from `system/version.txt`, and skipping the MTP replug-lock and MTP conflicting-app banner when a UMS Kindle is connected.
+- Persistent session logging to `~/Library/Logs/KindleFill/kindlefill.log` with a **Log File** button in the Activity Log header.
+- Unit and CLI validation tests for UMS mount safety, label reading, chunk writing, and cancellation cleanup.
+- "Tested devices" table in the README and a note that the Kindle must be unlocked and show its USB screen before it can be accessed.
+
+### Fixed
+- Fixed `KindleFill.app` showing a USB Mass Storage Kindle (`VID 0x1949`, `PID 0x0324`) as MTP-ready and then failing with `Error (1): No MTP device found`.
+- Corrected README and architecture docs regarding which Kindle models use MTP versus USB Mass Storage.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added

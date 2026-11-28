@@ -109,12 +109,64 @@ struct LogEntry: Identifiable {
   }
 }
 
+enum USBTransportMode: Equatable {
+  case mtp
+  case usbMassStorage(mountPath: String?)
+
+  var isUMS: Bool {
+    if case .usbMassStorage = self { return true }
+    return false
+  }
+
+  var mountPath: String? {
+    if case .usbMassStorage(let path) = self { return path }
+    return nil
+  }
+
+  var shortLabel: String {
+    switch self {
+    case .mtp: return "MTP"
+    case .usbMassStorage: return "USB DRIVE"
+    }
+  }
+}
+
 struct DetectedUSBKindle: Equatable {
   let productName: String
   let vendorID: Int
   let productID: Int
   let locationID: UInt32
   let registryEntryID: UInt64
+  let transport: USBTransportMode
+  let firmwareVersion: String?
+
+  init(
+    productName: String,
+    vendorID: Int,
+    productID: Int,
+    locationID: UInt32,
+    registryEntryID: UInt64,
+    transport: USBTransportMode = .mtp,
+    firmwareVersion: String? = nil
+  ) {
+    self.productName = productName
+    self.vendorID = vendorID
+    self.productID = productID
+    self.locationID = locationID
+    self.registryEntryID = registryEntryID
+    self.transport = transport
+    self.firmwareVersion = firmwareVersion
+  }
+
+  var displayName: String {
+    if let fw = firmwareVersion, !fw.isEmpty {
+      return fw
+    }
+    if transport.isUMS && productName == "Internal Storage" {
+      return "Kindle (USB Mass Storage)"
+    }
+    return productName
+  }
 }
 
 struct ErrorBanner: Equatable {
@@ -132,6 +184,7 @@ struct CompletionPopup: Identifiable, Equatable {
 
 enum DeviceConnectionState: Equatable {
   case disconnected
+  case mounting(DetectedUSBKindle)
   case ready(DetectedUSBKindle)
   case replugRequired(modelName: String, sawUnplug: Bool, previousEntryID: UInt64)
 
@@ -143,6 +196,19 @@ enum DeviceConnectionState: Equatable {
   var isReplugRequired: Bool {
     if case .replugRequired = self { return true }
     return false
+  }
+
+  var activeKindle: DetectedUSBKindle? {
+    switch self {
+    case .ready(let usb), .mounting(let usb):
+      return usb
+    case .disconnected, .replugRequired:
+      return nil
+    }
+  }
+
+  var isUMS: Bool {
+    activeKindle?.transport.isUMS == true
   }
 }
 

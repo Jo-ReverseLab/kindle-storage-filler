@@ -14,7 +14,7 @@ struct ContentView: View {
     VStack(spacing: 12) {
       headerCard
 
-      if !vm.conflictingApps.isEmpty {
+      if vm.showConflictingAppsBanner {
         conflictingAppsBanner
       }
 
@@ -49,7 +49,9 @@ struct ContentView: View {
       }
     } message: {
       Text(
-        "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active."
+        vm.activeTransportIsUMS
+          ? "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your mounted Kindle volume. Only run this after your jailbreak OTA blocker is active."
+          : "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active."
       )
     }
     .alert(item: $vm.completionPopup) { popup in
@@ -91,6 +93,7 @@ struct ContentView: View {
     if vm.isRunning { return .accentColor }
     switch vm.connectionState {
     case .ready: return .green
+    case .mounting: return .blue
     case .replugRequired: return .orange
     case .disconnected: return .secondary
     }
@@ -99,7 +102,8 @@ struct ContentView: View {
   private var headerIconName: String {
     if vm.isRunning { return "arrow.triangle.2.circlepath" }
     switch vm.connectionState {
-    case .ready: return "ipad.and.iphone"
+    case .ready(let usb): return usb.transport.isUMS ? "externaldrive.fill" : "ipad.and.iphone"
+    case .mounting: return "externaldrive"
     case .replugRequired: return "cable.connector"
     case .disconnected: return "cable.connector.horizontal"
     }
@@ -109,6 +113,7 @@ struct ContentView: View {
     if vm.isRunning { return "ACTIVE" }
     switch vm.connectionState {
     case .ready: return "READY"
+    case .mounting: return "MOUNTING"
     case .replugRequired(_, let sawUnplug, _):
       return sawUnplug ? "PLUG IN" : "REPLUG"
     case .disconnected: return "OFFLINE"
@@ -137,6 +142,15 @@ struct ContentView: View {
             .padding(.vertical, 2)
             .background(Color.secondary.opacity(0.12))
             .clipShape(Capsule())
+          if let transport = vm.activeTransport {
+            Text(transport.shortLabel)
+              .font(.system(size: 10, weight: .semibold, design: .monospaced))
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.accentColor.opacity(0.14))
+              .foregroundStyle(Color.accentColor)
+              .clipShape(Capsule())
+          }
         }
 
         HStack(spacing: 6) {
@@ -352,7 +366,9 @@ struct ContentView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         Text(
-          "Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between actions."
+          vm.activeTransportIsUMS
+            ? "Fills your mounted Kindle volume with 512 MB filler files so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Eject the Kindle in Finder before unplugging."
+            : "Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between MTP actions."
         )
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -487,6 +503,8 @@ struct ContentView: View {
     switch vm.connectionState {
     case .ready:
       return base
+    case .mounting:
+      return "Waiting for Kindle Volume to Mount…"
     case .replugRequired(_, let sawUnplug, _):
       return sawUnplug ? "Plug Kindle Back In to Continue" : "Unplug & Replug Kindle to Continue"
     case .disconnected:
@@ -509,7 +527,9 @@ struct ContentView: View {
   private var cleanTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(
-        "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
+        vm.activeTransportIsUMS
+          ? "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from your mounted Kindle root. Run this after your jailbreak and OTA blocker are active."
+          : "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
       )
       .font(.caption)
       .foregroundStyle(.secondary)
@@ -579,7 +599,9 @@ struct ContentView: View {
   private var inspectTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(
-        "Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up."
+        vm.activeTransportIsUMS
+          ? "Lists root files and folders on your mounted Kindle volume, counts existing FILLER_*.dat files, and checks for pending update*.bin files."
+          : "Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up."
       )
       .font(.caption)
       .foregroundStyle(.secondary)
@@ -732,6 +754,13 @@ struct ContentView: View {
         Spacer()
 
         if expanded {
+          Button("Log File") {
+            vm.revealLogFileInFinder()
+          }
+          .controlSize(.mini)
+          .buttonStyle(.bordered)
+          .help("Reveal persistent kindlefill.log in Finder")
+
           Button("Copy") {
             vm.copyLogsToPasteboard()
           }

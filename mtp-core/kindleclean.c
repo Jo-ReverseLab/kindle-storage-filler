@@ -17,9 +17,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "kindle_common.h"
+#include "kindle_ums.h"
 
 static volatile sig_atomic_t g_cancelled = 0;
 
@@ -68,12 +70,158 @@ static void report_storage(LIBMTP_mtpdevice_t *device, const char *phase, int ma
   }
 }
 
+static int report_ums_storage(const char *mount_path, const char *phase, int machine_output)
+{
+  uint64_t free_bytes = 0, total_bytes = 0;
+  if (kf_ums_storage_info(mount_path, &free_bytes, &total_bytes) != 0) {
+    return -1;
+  }
+  long long free_mb = kf_bytes_to_mb(free_bytes);
+  long long max_mb = kf_bytes_to_mb(total_bytes);
+  fprintf(stderr, "Storage %s (%s): %lld MB free / %lld MB total\n",
+          mount_path, phase, free_mb, max_mb);
+  if (machine_output) {
+    printf("EVENT:STORAGE\tphase=%s\tid=ums\tfree_mb=%lld\tmax_mb=%lld\tfree_bytes=%llu\tmax_bytes=%llu\n",
+           phase, free_mb, max_mb,
+           (unsigned long long)free_bytes,
+           (unsigned long long)total_bytes);
+    fflush(stdout);
+  }
+  return 0;
+}
+
+static int run_ums_clean(const char *mount_path, int dry_run, int machine_output)
+{
+  char label[256];
+  kf_ums_read_device_label(mount_path, label, sizeof(label));
+  if (machine_output) {
+    char safe_model[256];
+    kf_sanitize_field(label, safe_model, sizeof(safe_model));
+    printf("EVENT:DEVICE\tmodel=%s\n", safe_model);
+    fflush(stdout);
+  } else {
+    fprintf(stderr, "Connected device: %s (%s)\n", label, mount_path);
+  }
+
+  uint64_t before_free = 0, before_total = 0;
+  (void)kf_ums_storage_info(mount_path, &before_free, &before_total);
+
+  if (report_ums_storage(mount_path, "before", machine_output) != 0) {
+    emit_error(machine_output, 3, "Could not read storage info for mounted Kindle volume.");
+    return 3;
+  }
+
+  DIR *dp = opendir(mount_path);
+  if (dp == NULL) {
+    emit_error(machine_output, 3, "Could not open mounted Kindle root directory.");
+    return 3;
+  }
+
+  int matched = 0, deleted = 0, failed = 0;
+  uint64_t matched_bytes = 0, freed_bytes = 0;
+  uint32_t seq_id = 1;
+
+  struct dirent *de = NULL;
+  while ((de = readdir(dp)) != NULL && !g_cancelled) {
+    if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+    int is_filler = kf_is_filler_file(de->d_name);
+    int is_update = kf_is_update_artifact(de->d_name);
+    if (!is_filler && !is_update) continue;
+
+    char full_path[PATH_MAX];
+    if (kf_join_path(mount_path, de->d_name, full_path, sizeof(full_path)) != 0) continue;
+
+    struct stat st;
+    if (lstat(full_path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+
+    uint64_t fsize = (uint64_t)st.st_size;
+    uint32_t item_id = seq_id++;
+    const char *kind = is_filler ? "filler" : "update";
+    matched++;
+    matched_bytes += fsize;
+
+    char safe_name[256];
+    kf_sanitize_field(de->d_name, safe_name, sizeof(safe_name));
+    if (machine_output) {
+      printf("EVENT:FILE_FOUND\tfilename=%s\titem_id=%u\tsize_bytes=%llu\tkind=%s\n",
+             safe_name, (unsigned int)item_id, (unsigned long long)fsize, kind);
+      fflush(stdout);
+    }
+
+    if (dry_run) {
+      fprintf(stderr, "[dry-run] would delete: %s (%lld MB)\n",
+              de->d_name, kf_bytes_to_mb(fsize));
+      continue;
+    }
+
+    fprintf(stderr, "Deleting %s ... ", de->d_name);
+    fflush(stderr);
+    if (unlink(full_path) == 0) {
+      fprintf(stderr, "OK\n");
+      deleted++;
+      freed_bytes += fsize;
+      if (machine_output) {
+        printf("EVENT:FILE_DELETED\tfilename=%s\titem_id=%u\tok=1\tsize_bytes=%llu\n",
+               safe_name, (unsigned int)item_id, (unsigned long long)fsize);
+        fflush(stdout);
+      }
+    } else {
+      fprintf(stderr, "FAILED (%s)\n", strerror(errno));
+      failed++;
+      if (machine_output) {
+        printf("EVENT:FILE_DELETED\tfilename=%s\titem_id=%u\tok=0\tsize_bytes=%llu\n",
+               safe_name, (unsigned int)item_id, (unsigned long long)fsize);
+        fflush(stdout);
+      }
+    }
+  }
+  closedir(dp);
+
+  if (g_cancelled) {
+    if (machine_output) {
+      printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
+      fflush(stdout);
+    }
+    fprintf(stderr, "Cancelled by user.\n");
+    return 130;
+  }
+
+  if (!dry_run && deleted > 0) {
+    sync();
+    /* macOS FSKit msdos may update statvfs free-cluster counts asynchronously. */
+    struct timespec pause_ts = {0, 100000000L}; /* 100 ms */
+    for (int retry = 0; retry < 10; retry++) {
+      uint64_t cur_free = 0, cur_total = 0;
+      if (kf_ums_storage_info(mount_path, &cur_free, &cur_total) == 0 && cur_free > before_free) {
+        break;
+      }
+      nanosleep(&pause_ts, NULL);
+    }
+  }
+  (void)report_ums_storage(mount_path, "after", machine_output);
+
+  fprintf(stderr, "%s: %d matched (%lld MB), %d deleted (%lld MB), %d failed.\n",
+          dry_run ? "DRY RUN" : "DONE",
+          matched, kf_bytes_to_mb(matched_bytes),
+          deleted, kf_bytes_to_mb(freed_bytes), failed);
+
+  if (machine_output) {
+    printf("EVENT:CLEAN_DONE\tdry_run=%d\tmatched=%d\tdeleted=%d\tfailed=%d\tmatched_mb=%lld\tfreed_mb=%lld\n",
+           dry_run, matched, deleted, failed,
+           kf_bytes_to_mb(matched_bytes), kf_bytes_to_mb(freed_bytes));
+    fflush(stdout);
+  }
+
+  return failed ? 5 : 0;
+}
+
 static void print_usage(const char *prog)
 {
   fprintf(stderr,
-          "kindleclean %s - Remove FILLER_* and leftover update*.bin files via MTP\n\n"
+          "kindleclean %s - Remove FILLER_* and leftover update*.bin files via MTP or USB Mass Storage\n\n"
           "Usage: %s [options]\n\n"
           "Options:\n"
+          "  --mount <path>       Target mounted Kindle volume directly (e.g. /Volumes/Kindle)\n"
           "  -n, --dry-run        List matching files without deleting anything\n"
           "  -m, --machine-output Emit structured EVENT: lines on stdout (for GUI)\n"
           "  -v, --version        Print version and exit\n"
@@ -85,6 +233,7 @@ int main(int argc, char **argv)
 {
   int dry_run = 0;
   int machine_output = 0;
+  const char *mount_path = NULL;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-m") == 0 || strcmp(argv[i], "--machine-output") == 0) {
@@ -97,6 +246,8 @@ int main(int argc, char **argv)
       dry_run = 1;
     } else if (strcmp(argv[i], "-m") == 0 || strcmp(argv[i], "--machine-output") == 0) {
       machine_output = 1;
+    } else if (strcmp(argv[i], "--mount") == 0 && i + 1 < argc) {
+      mount_path = argv[++i];
     } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
       printf("kindleclean %s\n", KINDLEFILL_VERSION);
       return 0;
@@ -113,8 +264,19 @@ int main(int argc, char **argv)
   signal(SIGINT, handle_signal);
   signal(SIGTERM, handle_signal);
 
+  if (mount_path != NULL) {
+    if (!kf_validate_kindle_mount(mount_path, 1)) {
+      emit_error(machine_output, 4,
+                 "Invalid --mount path (must be a mounted Kindle volume containing documents/ and system/).");
+      return 4;
+    }
+    return run_ums_clean(mount_path, dry_run, machine_output);
+  }
+
   LIBMTP_raw_device_t *raw = NULL;
   int nraw = 0;
+  char auto_mount[PATH_MAX] = {0};
+  int found_ums = 0;
   LIBMTP_Init();
 
   const int max_attempts = 8;
@@ -126,6 +288,10 @@ int main(int argc, char **argv)
       fflush(stdout);
     }
     if (LIBMTP_Detect_Raw_Devices(&raw, &nraw) == 0 && nraw > 0) {
+      break;
+    }
+    if (kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
+      found_ums = 1;
       break;
     }
     if (attempts < max_attempts && !g_cancelled) {
@@ -142,9 +308,14 @@ int main(int argc, char **argv)
     return 130;
   }
 
+  if (found_ums) {
+    if (raw != NULL) free(raw);
+    return run_ums_clean(auto_mount, dry_run, machine_output);
+  }
+
   if (nraw == 0) {
     emit_error(machine_output, 1,
-               "No MTP device found. Unplug and replug the Kindle, then try again.");
+               "No Kindle found (neither MTP nor mounted USB Mass Storage volume). Unplug and replug the Kindle, then try again.");
     return 1;
   }
 

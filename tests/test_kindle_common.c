@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "../mtp-core/kindle_common.h"
+#include "../mtp-core/kindle_ums.h"
 
 static void test_bytes_to_mb(void)
 {
@@ -141,6 +142,109 @@ static void test_sanitize_and_parse(void)
   assert(kf_parse_ll("", &v) == 0);
 }
 
+typedef struct {
+  int calls;
+  uint64_t last_sent;
+  uint64_t last_total;
+  int cancel_after_first;
+  volatile sig_atomic_t *cancel_flag;
+} ums_test_progress_t;
+
+static int ums_test_progress_cb(uint64_t sent, uint64_t total, const void *data)
+{
+  ums_test_progress_t *ctx = (ums_test_progress_t *)(uintptr_t)data;
+  ctx->calls++;
+  ctx->last_sent = sent;
+  ctx->last_total = total;
+  if (ctx->cancel_after_first && ctx->cancel_flag != NULL) {
+    *(ctx->cancel_flag) = 1;
+    return 1;
+  }
+  return 0;
+}
+
+static void test_ums_validation_and_label(void)
+{
+  /* Root and system directories must always be rejected */
+  assert(kf_validate_kindle_mount("/", 1) == 0);
+  assert(kf_validate_kindle_mount("/", 0) == 0);
+  assert(kf_validate_kindle_mount("/System", 0) == 0);
+  assert(kf_validate_kindle_mount("/tmp", 0) == 0);
+  assert(kf_validate_kindle_mount(NULL, 0) == 0);
+
+  char mock_root[256], docs_dir[300], sys_dir[300], ver_file[340];
+  snprintf(mock_root, sizeof(mock_root), "/tmp/kf_ums_mock_%ld", (long)getpid());
+  snprintf(docs_dir, sizeof(docs_dir), "%s/documents", mock_root);
+  snprintf(sys_dir, sizeof(sys_dir), "%s/system", mock_root);
+  snprintf(ver_file, sizeof(ver_file), "%s/version.txt", sys_dir);
+
+  assert(mkdir(mock_root, 0700) == 0);
+  assert(kf_validate_kindle_mount(mock_root, 0) == 0);
+  assert(mkdir(docs_dir, 0700) == 0);
+  assert(kf_validate_kindle_mount(mock_root, 0) == 0);
+  assert(mkdir(sys_dir, 0700) == 0);
+
+  /* Valid Kindle layout, but same filesystem as / must still fail require_separate_fs=1 */
+  assert(kf_validate_kindle_mount(mock_root, 0) == 1);
+  assert(kf_validate_kindle_mount(mock_root, 1) == 0);
+
+  /* Label without version.txt */
+  char label[256];
+  kf_ums_read_device_label(mock_root, label, sizeof(label));
+  assert(strcmp(label, "Kindle (USB Mass Storage)") == 0);
+
+  /* Label with version.txt */
+  FILE *fp = fopen(ver_file, "w");
+  assert(fp != NULL);
+  fprintf(fp, "Kindle 5.19.2 (467076 040)\n");
+  fclose(fp);
+
+  kf_ums_read_device_label(mock_root, label, sizeof(label));
+  assert(strcmp(label, "Kindle 5.19.2 (467076 040) (USB Mass Storage)") == 0);
+
+  /* Storage info must report non-zero capacity */
+  uint64_t free_b = 0, total_b = 0;
+  assert(kf_ums_storage_info(mock_root, &free_b, &total_b) == 0);
+  assert(total_b > 0);
+
+  /* Cleanup */
+  assert(unlink(ver_file) == 0);
+  assert(rmdir(sys_dir) == 0);
+  assert(rmdir(docs_dir) == 0);
+  assert(rmdir(mock_root) == 0);
+}
+
+static void test_ums_write_filler_and_cancel(void)
+{
+  char path[256];
+  snprintf(path, sizeof(path), "/tmp/kf_ums_filler_%ld.dat", (long)getpid());
+  unlink(path);
+
+  const uint64_t size_2mb = 2ULL * KF_BYTES_PER_MIB;
+  volatile sig_atomic_t cancelled = 0;
+  ums_test_progress_t pctx = {0, 0, 0, 0, &cancelled};
+
+  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, ums_test_progress_cb, &pctx) == 0);
+  assert(pctx.calls == 2);
+  assert(pctx.last_sent == size_2mb);
+  assert(pctx.last_total == size_2mb);
+
+  /* O_EXCL must refuse overwriting existing file */
+  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, NULL, NULL) == -1);
+
+  struct stat st;
+  assert(stat(path, &st) == 0);
+  assert((uint64_t)st.st_size == size_2mb);
+  assert(unlink(path) == 0);
+
+  /* Cancellation mid-write must return -2 and delete the incomplete file */
+  cancelled = 0;
+  ums_test_progress_t cctx = {0, 0, 0, 1, &cancelled};
+  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, ums_test_progress_cb, &cctx) == -2);
+  assert(cctx.calls == 1);
+  assert(stat(path, &st) != 0);
+}
+
 int main(void)
 {
   test_bytes_to_mb();
@@ -150,6 +254,8 @@ int main(void)
   test_chunk_simulation();
   test_holey_file();
   test_sanitize_and_parse();
-  printf("All kindle_common unit tests passed.\n");
+  test_ums_validation_and_label();
+  test_ums_write_filler_and_cancel();
+  printf("All kindle_common & kindle_ums unit tests passed.\n");
   return 0;
 }

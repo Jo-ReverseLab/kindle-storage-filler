@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "kindle_common.h"
+#include "kindle_ums.h"
 
 static volatile sig_atomic_t g_cancelled = 0;
 
@@ -66,12 +67,128 @@ static uint32_t find_folder(LIBMTP_mtpdevice_t *device, const char *folder)
   return found;
 }
 
+static int run_ums_ls(const char *mount_path, const char *folder, int machine_output)
+{
+  char label[256];
+  kf_ums_read_device_label(mount_path, label, sizeof(label));
+  if (machine_output) {
+    char safe_model[256];
+    kf_sanitize_field(label, safe_model, sizeof(safe_model));
+    printf("EVENT:DEVICE\tmodel=%s\n", safe_model);
+    fflush(stdout);
+  } else {
+    fprintf(stderr, "Connected device: %s (%s)\n", label, mount_path);
+  }
+
+  uint64_t free_bytes = 0, total_bytes = 0;
+  if (kf_ums_storage_info(mount_path, &free_bytes, &total_bytes) != 0) {
+    emit_error(machine_output, 3, "Could not read storage info for mounted Kindle volume.");
+    return 3;
+  }
+
+  long long free_mb = kf_bytes_to_mb(free_bytes);
+  long long max_mb = kf_bytes_to_mb(total_bytes);
+  fprintf(stderr, "Storage %s: %lld MB free / %lld MB total\n", mount_path, free_mb, max_mb);
+  if (machine_output) {
+    printf("EVENT:STORAGE\tid=ums\tfree_mb=%lld\tmax_mb=%lld\tfree_bytes=%llu\tmax_bytes=%llu\n",
+           free_mb, max_mb,
+           (unsigned long long)free_bytes,
+           (unsigned long long)total_bytes);
+    fflush(stdout);
+  }
+
+  char target_dir[PATH_MAX];
+  if (folder != NULL) {
+    if (strchr(folder, '/') != NULL || strcmp(folder, ".") == 0 || strcmp(folder, "..") == 0) {
+      emit_error(machine_output, 4, "Invalid folder name.");
+      return 4;
+    }
+    if (kf_join_path(mount_path, folder, target_dir, sizeof(target_dir)) != 0 || !kf_is_dir(target_dir)) {
+      emit_error(machine_output, 5, "Requested folder not found in Kindle root.");
+      return 5;
+    }
+    fprintf(stderr, "--- Contents of %s ---\n", folder);
+  } else {
+    size_t len = strlen(mount_path);
+    if (len + 1 > sizeof(target_dir)) {
+      emit_error(machine_output, 4, "Mount path too long.");
+      return 4;
+    }
+    memcpy(target_dir, mount_path, len + 1);
+  }
+
+  DIR *dp = opendir(target_dir);
+  if (dp == NULL) {
+    emit_error(machine_output, 3, "Could not open target directory on mounted Kindle volume.");
+    return 3;
+  }
+
+  int total_count = 0, filler_count = 0, update_count = 0;
+  uint64_t filler_bytes = 0;
+  uint32_t seq_id = 1;
+
+  struct dirent *de = NULL;
+  while ((de = readdir(dp)) != NULL && !g_cancelled) {
+    if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+
+    char full_path[PATH_MAX];
+    if (kf_join_path(target_dir, de->d_name, full_path, sizeof(full_path)) != 0) continue;
+
+    struct stat st;
+    if (lstat(full_path, &st) != 0) continue;
+
+    int is_dir = S_ISDIR(st.st_mode);
+    uint64_t fsize = is_dir ? 0ULL : (uint64_t)st.st_size;
+    uint32_t item_id = seq_id++;
+    total_count++;
+
+    const char *kind = "other";
+    if (is_dir) {
+      kind = "folder";
+    } else if (kf_is_filler_file(de->d_name)) {
+      kind = "filler";
+      filler_count++;
+      filler_bytes += fsize;
+    } else if (kf_is_update_artifact(de->d_name)) {
+      kind = "update";
+      update_count++;
+    }
+
+    if (machine_output) {
+      char safe_name[256];
+      kf_sanitize_field(de->d_name, safe_name, sizeof(safe_name));
+      printf("EVENT:ENTRY\tfilename=%s\titem_id=%u\tsize_bytes=%llu\tkind=%s\n",
+             safe_name, (unsigned int)item_id, (unsigned long long)fsize, kind);
+      fflush(stdout);
+    } else {
+      printf("%10llu  %s%s\n", (unsigned long long)fsize, de->d_name, is_dir ? "/" : "");
+    }
+  }
+  closedir(dp);
+
+  if (g_cancelled) {
+    if (machine_output) {
+      printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
+      fflush(stdout);
+    }
+    return 130;
+  }
+
+  if (machine_output) {
+    printf("EVENT:LS_DONE\tcount=%d\tfiller_count=%d\tfiller_mb=%lld\tupdate_count=%d\n",
+           total_count, filler_count, kf_bytes_to_mb(filler_bytes), update_count);
+    fflush(stdout);
+  }
+  return 0;
+}
+
 static void print_usage(const char *prog)
 {
   fprintf(stderr,
-          "kindlels %s - Inspect Kindle storage and list files via MTP\n\n"
+          "kindlels %s - Inspect Kindle storage and list files via MTP or USB Mass Storage\n\n"
           "Usage: %s [options] [folder]\n\n"
           "Options:\n"
+          "  --mount <path>       Target mounted Kindle volume directly (e.g. /Volumes/Kindle)\n"
           "  -m, --machine-output Emit structured EVENT: lines on stdout (for GUI)\n"
           "  -v, --version        Print version and exit\n"
           "  -h, --help           Show this help message\n",
@@ -81,6 +198,7 @@ static void print_usage(const char *prog)
 int main(int argc, char **argv)
 {
   const char *folder = NULL;
+  const char *mount_path = NULL;
   int machine_output = 0;
 
   for (int i = 1; i < argc; i++) {
@@ -92,6 +210,8 @@ int main(int argc, char **argv)
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-m") == 0 || strcmp(argv[i], "--machine-output") == 0) {
       machine_output = 1;
+    } else if (strcmp(argv[i], "--mount") == 0 && i + 1 < argc) {
+      mount_path = argv[++i];
     } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
       printf("kindlels %s\n", KINDLEFILL_VERSION);
       return 0;
@@ -110,8 +230,19 @@ int main(int argc, char **argv)
   signal(SIGINT, handle_signal);
   signal(SIGTERM, handle_signal);
 
+  if (mount_path != NULL) {
+    if (!kf_validate_kindle_mount(mount_path, 1)) {
+      emit_error(machine_output, 4,
+                 "Invalid --mount path (must be a mounted Kindle volume containing documents/ and system/).");
+      return 4;
+    }
+    return run_ums_ls(mount_path, folder, machine_output);
+  }
+
   LIBMTP_raw_device_t *raw = NULL;
   int nraw = 0;
+  char auto_mount[PATH_MAX] = {0};
+  int found_ums = 0;
   LIBMTP_Init();
 
   const int max_attempts = 8;
@@ -123,6 +254,10 @@ int main(int argc, char **argv)
       fflush(stdout);
     }
     if (LIBMTP_Detect_Raw_Devices(&raw, &nraw) == 0 && nraw > 0) {
+      break;
+    }
+    if (kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
+      found_ums = 1;
       break;
     }
     if (attempts < max_attempts && !g_cancelled) {
@@ -139,9 +274,14 @@ int main(int argc, char **argv)
     return 130;
   }
 
+  if (found_ums) {
+    if (raw != NULL) free(raw);
+    return run_ums_ls(auto_mount, folder, machine_output);
+  }
+
   if (nraw == 0) {
     emit_error(machine_output, 1,
-               "No MTP device found. Unplug and replug the Kindle, then try again.");
+               "No Kindle found (neither MTP nor mounted USB Mass Storage volume). Unplug and replug the Kindle, then try again.");
     return 1;
   }
 

@@ -1,41 +1,45 @@
 # How KindleFill Works
 
-This document explains the architecture of `kindle-mtp-filler`, why it uses a single-session C backend with a native SwiftUI GUI, how automatic USB disconnect/replug detection works, and each phase of the fill process.
+This document explains the architecture of `kindle-mtp-filler`, why it uses C helper processes with a native SwiftUI GUI, how it tells MTP and USB Mass Storage Kindles apart, how automatic USB disconnect/replug detection works, and each phase of the fill process.
 
 ## Architecture Overview
 
 ```text
 KindleFill.app (SwiftUI + AppKit + IOKit)
   ├── Passive USB Monitor (IORegistry VID 0x1949 + IORegistryEntryID — zero MTP sessions)
-  ├── Automatic Post-Session Replug Guard (locks actions until USB unplug -> replug)
+  │     └── Transport detection: MTP or USB Mass Storage (bInterfaceClass 8 -> /Volumes/<name>)
+  ├── Automatic Post-Session Replug Guard (MTP only: locks actions until USB unplug -> replug)
+  ├── Persistent Log (~/Library/Logs/KindleFill/kindlefill.log)
   ├── Completion Pop-up & Dock Attention Notification
   ├── Conflicting App Check (OpenMTP, Android File Transfer, MacDroid, Send to Kindle)
   ├── Sleep Inhibitor (IOKit IOPMAssertion — native caffeinate -is)
   └── Bundled C Helpers (Contents/Helpers/)
-        ├── kindlefill   -> Single MTP session: fill storage to ~target_mb free
-        ├── kindleclean  -> Single MTP session: remove FILLER_* & update*.bin
-        └── kindlels     -> Single MTP session: inspect storage & root files
+        ├── kindlefill   -> Fill storage to ~target_mb free (one MTP session, or --mount <volume>)
+        ├── kindleclean  -> Remove FILLER_* & update*.bin (one MTP session, or --mount <volume>)
+        └── kindlels     -> Inspect storage & root files (one MTP session, or --mount <volume>)
 ```
 
-### Why keep the MTP logic in separate C helpers?
+### Why keep the device logic in separate C helpers?
 
 1. **Clean cancellation:** `libmtp` transfer calls (`LIBMTP_Send_File_From_File`) block synchronously on USB I/O. Running them in a dedicated C worker process lets the GUI remain responsive and cleanly signal `SIGTERM` on cancel, which interrupts `libmtp`'s progress callback and removes any temporary file in `/tmp`.
 2. **Standalone CLI usability:** Every helper works directly from Terminal without the GUI.
-3. **Minimal dependencies:** Only standard macOS system frameworks (SwiftUI, AppKit, IOKit) plus Homebrew's `libmtp`.
+3. **Minimal dependencies:** Only standard macOS system frameworks (SwiftUI, AppKit, IOKit) plus Homebrew's `libmtp`. The USB Mass Storage path (`mtp-core/kindle_ums.h`) uses only POSIX file APIs.
 
-## Single-Session USB Lifecycle & Automatic Replug Detection
+## Dual Transport Support: MTP & USB Mass Storage (UMS)
 
-Kindles from the 11th generation onward (including the Kindle Colorsoft) drop their MTP endpoint once an MTP session closes, even while macOS still lists the parent USB device in IORegistry.
+Kindle devices connect to macOS using one of two USB protocols, depending on the model. Tested so far: Kindle Colorsoft (MTP), Kindle Paperwhite 11th gen and Kindle 11th gen 2022 (both USB Mass Storage, firmware 5.19.2 / 5.19.2.0.1). In both modes, the Kindle must be unlocked and show its USB screen; otherwise macOS cannot reach its storage.
 
-To prevent accidental `"No MTP device found"` errors:
+1. **MTP (e.g., Kindle Colorsoft):** drop their MTP endpoint once a session closes, even while macOS still lists the parent USB device in IORegistry.
+   - `PassiveUSBScanner` queries `IOUSBHostDevice` (`VID 0x1949`) every 0.5 seconds without opening any USB interface or MTP session.
+   - After any MTP action ends, `AppViewModel` transitions to `.replugRequired` until the user unplugs and replugs USB (detected via `IORegistryEntryID`).
+2. **USB Mass Storage (e.g., Kindle Paperwhite 11th gen, Kindle 11th gen 2022):** expose `bInterfaceClass == 8` (Mass Storage) and mount as FAT32 under `/Volumes/Kindle`.
+   - `PassiveUSBScanner` inspects child IORegistry nodes (`bInterfaceClass == 8` and `IOMedia` `BSD Name`) and resolves the mounted `/Volumes/` path via `getfsstat()`, reading optional firmware info from `system/version.txt`.
+   - The GUI passes `--mount /Volumes/Kindle` directly to the C helpers (`kindle_ums.h`), which validate that the target is a separate filesystem containing `documents/` and `system/` before performing any read, write, or delete.
+   - Because FAT32 does not support sparse files, `kf_ums_write_filler_file()` streams 1 MiB zero buffers with `fsync()`, providing smooth live progress and instant cancellation cleanup. No unplug/replug is needed between actions.
 
-1. **Passive scanning only:** `PassiveUSBScanner` queries `IOUSBHostDevice` in the macOS IORegistry every 0.5 seconds for Amazon's vendor ID (`0x1949`) and reads each device's kernel `IORegistryEntryID` (`IORegistryEntryGetRegistryEntryID`). It never opens a USB interface or MTP session.
-2. **Automatic disconnect state after every action:** As soon as any MTP session ends (Fill, Clean Up, Dry Run, Inspect, Cancel, or Error), `AppViewModel` transitions immediately to `.replugRequired`, updates the status header from green to orange (**MTP Disconnected — Replug Kindle**), and disables MTP action buttons.
-3. **Automatic unlock on reconnect:** Once the user unplugs the cable (`found == nil`), the header updates to **Kindle Unplugged — Plug Back In**. The moment the Kindle is plugged back in (or re-enumerates with a new `IORegistryEntryID`), `AppViewModel` automatically switches back to `.ready` (green) and unlocks all actions with zero manual clicking.
+## Step-by-Step Fill Flow over MTP (`mtp-core/kindlefill.c`)
 
-## Step-by-Step Fill Flow (`mtp-core/kindlefill.c`)
-
-1. **Initialize & Detect:** Calls `LIBMTP_Init()` and retries `LIBMTP_Detect_Raw_Devices()` up to 8 times (2 seconds apart) to give the Kindle time to enumerate on USB.
+1. **Initialize & Detect:** Calls `LIBMTP_Init()` and retries `LIBMTP_Detect_Raw_Devices()` up to 8 times (2 seconds apart) to give the Kindle time to enumerate on USB. On each attempt it also looks for a mounted Kindle volume (`kf_find_kindle_mount()`); if it finds one, it switches to the USB Mass Storage flow below.
 2. **Open Uncached Session:** Opens `raw[0]` via `LIBMTP_Open_Raw_Device_Uncached()`, avoiding unnecessary full-tree caching overhead.
 3. **Read Storage Capacity:** Inspects `device->storage->FreeSpaceInBytes` and converts it to MiB (`bytes / 1048576`).
 4. **Scan Root for Existing Fillers:** Calls `LIBMTP_Get_Files_And_Folders(device, storage_id, 0)` to find the highest `FILLER_NNN.dat` index so interrupted runs resume seamlessly without overwriting files. Also checks for leftover `update*.bin` / `.partial` files.
@@ -49,3 +53,12 @@ To prevent accidental `"No MTP device found"` errors:
    - When `libmtp` reads the file, macOS streams zero bytes over USB, allocating real storage on the Kindle.
 7. **Stream & Clean Up:** Calls `LIBMTP_Send_File_From_File()` with a progress callback (emitting tab-separated `EVENT:` lines in `--machine-output` mode) and immediately `unlink()`s the temp file after each chunk.
 8. **Release Session:** Closes the single MTP session cleanly with `LIBMTP_Release_Device()`.
+
+## Fill Flow over USB Mass Storage (`run_ums_fill()` in `mtp-core/kindlefill.c`)
+
+1. **Validate the mount:** `kf_validate_kindle_mount()` accepts only an absolute path that is not `/` or `/System`, lies on a different filesystem than `/`, and contains both `documents/` and `system/`. The GUI passes the mounted path with `--mount`; the CLI finds it with `getfsstat()` when `--mount` is omitted.
+2. **Read storage:** Free and total space come from `statvfs()` on the mounted volume.
+3. **Scan the root:** Finds the highest `FILLER_NNN.dat` index and counts leftover `update*.bin` / `.partial` files, as in the MTP flow.
+4. **Compute chunks:** Uses the same `kf_next_chunk_mb()` rules as the MTP flow.
+5. **Write each file:** `kf_ums_write_filler_file()` writes 1 MiB zero buffers directly to the Kindle and calls `fsync()`. FAT volumes have no sparse files, so every byte is really written. On `SIGTERM` or `SIGINT`, the unfinished file is deleted before the helper exits.
+6. **Report the result:** Re-reads free space with `statvfs()` after the run. `kindleclean` does the same after deleting, so the app shows the new free space at once.

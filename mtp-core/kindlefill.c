@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "kindle_common.h"
+#include "kindle_ums.h"
 
 static volatile sig_atomic_t g_cancelled = 0;
 
@@ -86,18 +87,197 @@ static void emit_error(int machine_output, int code, const char *msg)
   }
 }
 
+static int run_ums_fill(const char *mount_path,
+                        long long target_free_mb,
+                        long long chunk_mb,
+                        int machine_output)
+{
+  char label[256];
+  kf_ums_read_device_label(mount_path, label, sizeof(label));
+  if (machine_output) {
+    char safe_model[256];
+    kf_sanitize_field(label, safe_model, sizeof(safe_model));
+    printf("EVENT:DEVICE\tmodel=%s\n", safe_model);
+    fflush(stdout);
+  } else {
+    fprintf(stderr, "Connected device: %s (%s)\n", label, mount_path);
+  }
+
+  uint64_t free_bytes = 0, total_bytes = 0;
+  if (kf_ums_storage_info(mount_path, &free_bytes, &total_bytes) != 0) {
+    emit_error(machine_output, 3, "Could not read storage info for mounted Kindle volume.");
+    return 3;
+  }
+
+  long long free_mb = kf_bytes_to_mb(free_bytes);
+  long long max_mb = kf_bytes_to_mb(total_bytes);
+
+  fprintf(stderr, "Storage %s: %lld MB free / %lld MB total\n", mount_path, free_mb, max_mb);
+  if (machine_output) {
+    printf("EVENT:STORAGE\tid=ums\tfree_mb=%lld\tmax_mb=%lld\tfree_bytes=%llu\tmax_bytes=%llu\n",
+           free_mb, max_mb,
+           (unsigned long long)free_bytes,
+           (unsigned long long)total_bytes);
+    fflush(stdout);
+  }
+
+  int highest_filler = 0;
+  int existing_fillers = 0;
+  int update_files = 0;
+
+  DIR *dp = opendir(mount_path);
+  if (dp == NULL) {
+    emit_error(machine_output, 3, "Could not open mounted Kindle root directory.");
+    return 3;
+  }
+  struct dirent *de = NULL;
+  while ((de = readdir(dp)) != NULL) {
+    if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+    int k = kf_parse_filler_number(de->d_name);
+    if (k >= 0) {
+      existing_fillers++;
+      if (k > highest_filler) highest_filler = k;
+    } else if (kf_is_update_artifact(de->d_name)) {
+      update_files++;
+    }
+  }
+  closedir(dp);
+
+  if (machine_output) {
+    printf("EVENT:SCAN_RESULT\texisting_fillers=%d\tmax_filler_num=%d\tupdate_files=%d\n",
+           existing_fillers, highest_filler, update_files);
+    fflush(stdout);
+  }
+  if (update_files > 0) {
+    fprintf(stderr, "Warning: %d leftover update*.bin/.partial file(s) found in Kindle root.\n",
+            update_files);
+  }
+
+  long long remaining = free_mb - target_free_mb;
+  long long copied_mb = 0;
+  int chunks_written = 0;
+
+  if (machine_output) {
+    long long planned_write = (remaining > KF_STOP_MARGIN_MB) ? (remaining - KF_LAST_RESERVE_MB) : 0;
+    printf("EVENT:PLAN\ttarget_mb=%lld\tchunk_mb=%lld\tto_write_mb=%lld\n",
+           target_free_mb, chunk_mb, planned_write);
+    fflush(stdout);
+  }
+
+  if (remaining <= KF_STOP_MARGIN_MB) {
+    fprintf(stderr, "Nothing to do - storage is already full enough (%lld MB free, target ~%lld MB).\n",
+            free_mb, target_free_mb);
+    if (machine_output) {
+      printf("EVENT:DONE\tfinal_free_mb=%lld\ttarget_mb=%lld\tcopied_mb=0\tchunks_written=0\n",
+             free_mb, target_free_mb);
+      fflush(stdout);
+    } else {
+      printf("DONE\n");
+    }
+    return 0;
+  }
+
+  int n = highest_filler;
+  char name[64];
+  char dest_path[PATH_MAX];
+
+  while (!g_cancelled) {
+    long long chunk = kf_next_chunk_mb(remaining, chunk_mb);
+    if (chunk < 1) break;
+
+    n++;
+    snprintf(name, sizeof(name), "FILLER_%03d.dat", n);
+    if (kf_join_path(mount_path, name, dest_path, sizeof(dest_path)) != 0) {
+      emit_error(machine_output, 4, "Destination path too long.");
+      return 4;
+    }
+
+    uint64_t chunk_bytes = (uint64_t)chunk * KF_BYTES_PER_MIB;
+    fprintf(stderr, "[%d] %s (%lld MB) -> %s ... ", n, name, chunk, mount_path);
+    fflush(stderr);
+    if (machine_output) {
+      printf("EVENT:CHUNK_START\tindex=%d\tfilename=%s\tsize_mb=%lld\n", n, name, chunk);
+      fflush(stdout);
+    }
+
+    progress_ctx_t pctx = { .chunk_index = n, .machine_output = machine_output, .last_pct = -1 };
+    int rc = kf_ums_write_filler_file(dest_path, chunk_bytes, &g_cancelled, progress_cb, &pctx);
+
+    if (rc == -2 || g_cancelled) {
+      fprintf(stderr, "\nTransfer cancelled by user. Incomplete file removed.\n");
+      if (machine_output) {
+        printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
+        fflush(stdout);
+      }
+      return 130;
+    }
+
+    if (rc != 0) {
+      char err_msg[256];
+      snprintf(err_msg, sizeof(err_msg),
+               "Write failed for %s (%s). Make sure the Kindle volume is still mounted and retry.",
+               name, strerror(errno));
+      fprintf(stderr, "\n%s\n", err_msg);
+      emit_error(machine_output, 5, err_msg);
+      return 5;
+    }
+
+    remaining -= chunk;
+    copied_mb += chunk;
+    chunks_written++;
+
+    fprintf(stderr, "OK, remaining: %lld MB\n", remaining);
+    if (machine_output) {
+      printf("EVENT:CHUNK_DONE\tindex=%d\tfilename=%s\titem_id=%u\tsize_mb=%lld\tremaining_mb=%lld\tcopied_mb=%lld\n",
+             n, name, (unsigned int)n, chunk, remaining, copied_mb);
+      fflush(stdout);
+    }
+  }
+
+  if (g_cancelled) {
+    if (machine_output) {
+      printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
+      fflush(stdout);
+    }
+    fprintf(stderr, "Cancelled by user.\n");
+    return 130;
+  }
+
+  sync();
+
+  long long final_free_mb = free_mb - copied_mb;
+  uint64_t post_free = 0, post_total = 0;
+  if (kf_ums_storage_info(mount_path, &post_free, &post_total) == 0) {
+    final_free_mb = kf_bytes_to_mb(post_free);
+  }
+
+  fprintf(stderr, "DONE. Free space: %lld MB (target ~%lld MB, written: %lld MB in %d file(s)).\n",
+          final_free_mb, target_free_mb, copied_mb, chunks_written);
+  fprintf(stderr, "Eject the Kindle volume in Finder before unplugging, and keep the FILLER files until the jailbreak is complete.\n");
+
+  if (machine_output) {
+    printf("EVENT:DONE\tfinal_free_mb=%lld\ttarget_mb=%lld\tcopied_mb=%lld\tchunks_written=%d\n",
+           final_free_mb, target_free_mb, copied_mb, chunks_written);
+    fflush(stdout);
+  } else {
+    printf("DONE\n");
+  }
+  return 0;
+}
+
 static void print_usage(const char *prog)
 {
   fprintf(stderr,
-          "kindlefill %s - Fill Kindle storage via single-session MTP\n\n"
+          "kindlefill %s - Fill Kindle storage via MTP or USB Mass Storage\n\n"
           "Usage: %s [options]\n\n"
           "Options:\n"
           "  --target-mb <N>     Target free space to leave in MiB (default: %lld, range: %lld-%lld)\n"
           "  --chunk-mb <N>      Max filler file size in MiB (default: %lld, range: %lld-%lld)\n"
+          "  --mount <path>      Target mounted Kindle volume directly (e.g. /Volumes/Kindle)\n"
           "  -m, --machine-output Emit structured EVENT: lines on stdout (for GUI)\n"
           "  -v, --version       Print version and exit\n"
           "  -h, --help          Show this help message\n\n"
-          "Tip: Quit OpenMTP/Android File Transfer, replug the Kindle fresh, and run:\n"
+          "Tip: For MTP Kindles, quit OpenMTP/Android File Transfer, replug fresh, and run:\n"
           "  caffeinate -is %s\n",
           KINDLEFILL_VERSION, prog,
           KF_DEFAULT_TARGET_MB, KF_MIN_TARGET_MB, KF_MAX_TARGET_MB,
@@ -108,6 +288,7 @@ int main(int argc, char **argv)
 {
   long long target_free_mb = KF_DEFAULT_TARGET_MB;
   long long chunk_mb = KF_DEFAULT_CHUNK_MB;
+  const char *mount_path = NULL;
   int machine_output = 0;
 
   /* Pre-scan for machine-output so argument validation errors are also structured */
@@ -136,6 +317,8 @@ int main(int argc, char **argv)
         emit_error(machine_output, 4, "Invalid --chunk-mb value (allowed: 16-2048).");
         return 4;
       }
+    } else if (strcmp(argv[i], "--mount") == 0 && i + 1 < argc) {
+      mount_path = argv[++i];
     } else {
       fprintf(stderr, "Unknown option: %s\n", argv[i]);
       print_usage(argv[0]);
@@ -146,8 +329,19 @@ int main(int argc, char **argv)
   signal(SIGINT, handle_signal);
   signal(SIGTERM, handle_signal);
 
+  if (mount_path != NULL) {
+    if (!kf_validate_kindle_mount(mount_path, 1)) {
+      emit_error(machine_output, 4,
+                 "Invalid --mount path (must be a mounted Kindle volume containing documents/ and system/).");
+      return 4;
+    }
+    return run_ums_fill(mount_path, target_free_mb, chunk_mb, machine_output);
+  }
+
   LIBMTP_raw_device_t *raw = NULL;
   int nraw = 0;
+  char auto_mount[PATH_MAX] = {0};
+  int found_ums = 0;
   LIBMTP_Init();
 
   const int max_attempts = 8;
@@ -159,6 +353,10 @@ int main(int argc, char **argv)
       fflush(stdout);
     }
     if (LIBMTP_Detect_Raw_Devices(&raw, &nraw) == 0 && nraw > 0) {
+      break;
+    }
+    if (kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
+      found_ums = 1;
       break;
     }
     if (attempts < max_attempts && !g_cancelled) {
@@ -176,9 +374,14 @@ int main(int argc, char **argv)
     return 130;
   }
 
+  if (found_ums) {
+    if (raw != NULL) free(raw);
+    return run_ums_fill(auto_mount, target_free_mb, chunk_mb, machine_output);
+  }
+
   if (nraw == 0) {
     emit_error(machine_output, 1,
-               "No MTP device found. Unplug and replug the Kindle, then start immediately (do not run mtp-detect in between).");
+               "No Kindle found (neither MTP nor mounted USB Mass Storage volume). Unplug and replug the Kindle, then try again.");
     return 1;
   }
 
