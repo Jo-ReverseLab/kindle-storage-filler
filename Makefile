@@ -1,4 +1,4 @@
-# Makefile for kindle-mtp-filler (KindleFill.app + CLI MTP helpers)
+# Makefile for kindle-storage-filler (KindleFill.app + CLI helpers)
 # SPDX-License-Identifier: MIT
 
 BREW_PREFIX := $(shell brew --prefix)
@@ -18,8 +18,8 @@ all: app
 
 help:
 	@echo "Targets:"
-	@echo "  make app    - Build CLI tools and standalone macOS KindleFill.app (default)"
-	@echo "  make cli    - Build only the single-session C CLI tools in build/"
+	@echo "  make app    - Build CLI tools and macOS KindleFill.app (default)"
+	@echo "  make cli    - Build only the C CLI tools in build/"
 	@echo "  make test   - Compile and run pure-C unit tests + CLI smoke tests"
 	@echo "  make audit  - Run privacy, secret, and repo hygiene audit"
 	@echo "  make format - Format Swift sources with swift-format"
@@ -28,7 +28,7 @@ help:
 
 cli: $(addprefix $(BUILD_DIR)/,$(TOOLS))
 
-$(BUILD_DIR)/%: mtp-core/%.c mtp-core/kindle_common.h mtp-core/kindle_ums.h
+$(BUILD_DIR)/%: mtp-core/%.c mtp-core/kindle_common.h mtp-core/kindle_mtp.h mtp-core/kindle_ums.h
 	@mkdir -p $(BUILD_DIR)
 	cc $(CFLAGS) $< -o $@ $(LDFLAGS)
 
@@ -57,6 +57,9 @@ test: cli
 	@./$(BUILD_DIR)/kindleclean --mount / --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
 	@./$(BUILD_DIR)/kindlels --mount / --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
 	@./$(BUILD_DIR)/kindlels --mount /tmp --machine-output 2>/dev/null | grep -q "EVENT:ERROR"
+	@./$(BUILD_DIR)/kindlefill --machine-output --mount 2>/dev/null | grep -q "Missing value for --mount"
+	@./$(BUILD_DIR)/kindleclean --machine-output --mtp --mount /Volumes/Kindle 2>/dev/null | grep -q "cannot be used together"
+	@./$(BUILD_DIR)/kindlels --machine-output --bogus 2>/dev/null | grep -q "Unknown option"
 	@echo "All tests passed."
 
 audit:
@@ -66,7 +69,7 @@ format:
 	xcrun swift-format format --in-place --recursive $(SWIFT_SOURCES)
 
 lint:
-	xcrun swift-format lint --recursive $(SWIFT_SOURCES)
+	xcrun swift-format lint --strict --recursive $(SWIFT_SOURCES)
 
 clean:
 	rm -rf $(BUILD_DIR)

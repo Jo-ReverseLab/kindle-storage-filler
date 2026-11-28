@@ -19,6 +19,9 @@ jobs:
       - name: Install libmtp
         run: brew install libmtp
 
+      - name: Check Swift formatting
+        run: make lint
+
       - name: Build CLI tools and run unit tests
         run: make test
 

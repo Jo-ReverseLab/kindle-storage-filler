@@ -42,14 +42,14 @@ struct ContentView: View {
     }
     .padding(18)
     .frame(minWidth: 640, idealWidth: 740, maxWidth: .infinity, minHeight: 620, idealHeight: 760, maxHeight: .infinity)
-    .alert("Delete Filler & Downloaded Updates?", isPresented: $vm.showDeleteConfirmation) {
+    .alert("Delete Filler & Update Downloads?", isPresented: $vm.showDeleteConfirmation) {
       Button("Cancel", role: .cancel) {}
-      Button("Delete Files", role: .destructive) {
+      Button("Delete", role: .destructive) {
         vm.startClean(dryRun: false)
       }
     } message: {
       Text(
-        vm.activeTransportIsUMS
+        verbatim: vm.activeTransportIsUMS
           ? "This removes all FILLER_*.dat files and downloaded, not yet installed update packages (update*.bin/.partial) from your mounted Kindle volume. The installed firmware is not changed or downgraded. Only run this after your jailbreak OTA blocker is active."
           : "This removes all FILLER_*.dat files and downloaded, not yet installed update packages (update*.bin/.partial) from your Kindle in a single MTP session. The installed firmware is not changed or downgraded. Only run this after your jailbreak OTA blocker is active."
       )
@@ -250,7 +250,7 @@ struct ContentView: View {
         Text(
           sawUnplug
             ? "Kindle unplugged. Plug the USB cable back in — KindleFill will automatically switch to Ready and unlock all actions."
-            : "Kindle Colorsoft and 11th+ gen MTP Kindles disconnect MTP after every action (Fill, Clean Up, Dry Run, or Inspect). Unplug and replug the USB cable; buttons unlock automatically once reconnected."
+            : "MTP Kindles such as the Kindle Colorsoft disconnect after every action (Fill, Clean Up, Preview, or Inspect). Unplug and replug the USB cable; buttons unlock automatically once reconnected."
         )
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -366,9 +366,9 @@ struct ContentView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         Text(
-          vm.activeTransportIsUMS
-            ? "Fills your mounted Kindle volume with 512 MB filler files so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Eject the Kindle in Finder before unplugging."
-            : "Fills your Kindle with sparse 512 MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Always replug USB between MTP actions."
+          verbatim: vm.activeTransportIsUMS
+            ? "Fills your mounted Kindle volume with \(vm.chunkSizeMB) MB filler files so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). Eject the Kindle in Finder before unplugging."
+            : "Fills your Kindle with \(vm.chunkSizeMB) MB filler files in a single MTP session so automatic OTA firmware updates cannot download before jailbreaking (KindleModding recommends 50–90 MB free). The files are streamed from sparse temporary files, so no disk space is used on your Mac. Replug USB after every MTP action."
         )
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -413,7 +413,7 @@ struct ContentView: View {
 
           Spacer()
 
-          Toggle("Keep Mac awake (caffeinate)", isOn: $vm.keepMacAwake)
+          Toggle("Keep Mac awake", isOn: $vm.keepMacAwake)
             .font(.subheadline)
             .disabled(vm.isRunning)
         }
@@ -439,7 +439,7 @@ struct ContentView: View {
               .progressViewStyle(.linear)
 
             HStack {
-              Text("\(vm.copiedMB) / \(vm.plannedWriteMB) MB written (\(vm.chunksWritten) file(s))")
+              Text(verbatim: "\(vm.copiedMB) / \(vm.plannedWriteMB) MB written (\(vm.chunksWritten) file(s))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
               Spacer()
@@ -527,7 +527,7 @@ struct ContentView: View {
   private var cleanTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(
-        vm.activeTransportIsUMS
+        verbatim: vm.activeTransportIsUMS
           ? "Removes all FILLER_*.dat files and any downloaded, not yet installed update packages (update*.bin / .partial) from your mounted Kindle root. It does not change or downgrade the installed firmware. Run this after your jailbreak and OTA blocker are active."
           : "Removes all FILLER_*.dat files and any downloaded, not yet installed update packages (update*.bin / .partial) from the Kindle root in a single MTP session. It does not change or downgrade the installed firmware. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
       )
@@ -599,9 +599,9 @@ struct ContentView: View {
   private var inspectTabView: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(
-        vm.activeTransportIsUMS
-          ? "Lists root files and folders on your mounted Kindle volume, counts existing FILLER_*.dat files, and checks for pending update*.bin files."
-          : "Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for pending update*.bin files in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up."
+        verbatim: vm.activeTransportIsUMS
+          ? "Lists root files and folders on your mounted Kindle volume, counts existing FILLER_*.dat files, and checks for downloaded update packages (update*.bin)."
+          : "Lists root files and folders on your Kindle, counts existing FILLER_*.dat files, and checks for downloaded update packages (update*.bin) in one MTP session. Unplug and replug USB afterward before running Fill or Clean Up."
       )
       .font(.caption)
       .foregroundStyle(.secondary)
@@ -642,8 +642,8 @@ struct ContentView: View {
   // already ran without results, or has not been run yet.
   private var cleanPlaceholder: String {
     if case .clean = vm.activeAction, vm.isRunning { return "Scanning Kindle root…" }
-    if vm.cleanSummary != nil { return "No matching FILLER_* or update*.bin files found." }
-    return "Run Preview (Dry Run) to list matching FILLER_* and update*.bin files."
+    if vm.cleanSummary != nil { return "No filler files or downloaded update packages found." }
+    return "Run Preview (Dry Run) to list filler files and downloaded update packages."
   }
 
   private var inspectPlaceholder: String {

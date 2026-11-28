@@ -1,5 +1,5 @@
-// SleepInhibitor.swift - Prevents macOS idle sleep during long MTP transfers
-// (native IOKit equivalent of `caffeinate -is`).
+// SleepInhibitor.swift - Prevents macOS idle sleep during long Kindle transfers
+// (native IOKit equivalent of `caffeinate -i`).
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Jo-ReverseLab
 
@@ -10,7 +10,7 @@ final class SleepInhibitor {
   private var assertionID: IOPMAssertionID = 0
   private var isActive = false
 
-  func start(reason: String = "KindleFill MTP storage transfer") {
+  func start(reason: String = "KindleFill storage transfer") {
     guard !isActive else { return }
     let result = IOPMAssertionCreateWithName(
       kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,

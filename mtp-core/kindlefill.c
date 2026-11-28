@@ -1,6 +1,7 @@
-/* kindlefill.c - Fills a Kindle's storage via MTP in a SINGLE session until
- * ~target_free_mb (default 80 MB) remains free, preventing automatic OTA updates
- * before jailbreaking.
+/* kindlefill.c - Fills a Kindle's storage until ~target_free_mb (default 80 MB)
+ * remains free, preventing automatic OTA updates before jailbreaking.
+ * MTP Kindles are filled in a single MTP session; USB Mass Storage Kindles are
+ * filled directly on the mounted volume.
  *
  * Build:
  *   P="$(brew --prefix)"
@@ -8,7 +9,8 @@
  *     -I"$P/include" -I"$P/include/libmtp" -L"$P/lib" -lmtp
  *
  * Usage:
- *   caffeinate -is ./kindlefill [--target-mb 80] [--chunk-mb 512] [--machine-output]
+ *   caffeinate -is ./kindlefill [--target-mb 80] [--chunk-mb 512] [--mount <path> | --mtp]
+ *                               [--machine-output]
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Jo-ReverseLab
@@ -22,6 +24,7 @@
 #include <unistd.h>
 
 #include "kindle_common.h"
+#include "kindle_mtp.h"
 #include "kindle_ums.h"
 
 static volatile sig_atomic_t g_cancelled = 0;
@@ -64,16 +67,6 @@ static int progress_cb(const uint64_t sent, const uint64_t total, void const *co
     fprintf(stderr, "\n");
   }
   return 0;
-}
-
-static void free_file_list(LIBMTP_file_t *list)
-{
-  LIBMTP_file_t *cur = list;
-  while (cur != NULL) {
-    LIBMTP_file_t *next = cur->next;
-    LIBMTP_destroy_file_t(cur);
-    cur = next;
-  }
 }
 
 static void emit_error(int machine_output, int code, const char *msg)
@@ -158,9 +151,8 @@ static int run_ums_fill(const char *mount_path,
   int chunks_written = 0;
 
   if (machine_output) {
-    long long planned_write = (remaining > KF_STOP_MARGIN_MB) ? (remaining - KF_LAST_RESERVE_MB) : 0;
     printf("EVENT:PLAN\ttarget_mb=%lld\tchunk_mb=%lld\tto_write_mb=%lld\n",
-           target_free_mb, chunk_mb, planned_write);
+           target_free_mb, chunk_mb, kf_planned_write_mb(remaining, chunk_mb));
     fflush(stdout);
   }
 
@@ -203,7 +195,9 @@ static int run_ums_fill(const char *mount_path,
     progress_ctx_t pctx = { .chunk_index = n, .machine_output = machine_output, .last_pct = -1 };
     int rc = kf_ums_write_filler_file(dest_path, chunk_bytes, &g_cancelled, progress_cb, &pctx);
 
-    if (rc == -2 || g_cancelled) {
+    /* rc == 0 means the file is complete, even if Stop arrived during the last block:
+     * it is counted below and the loop then stops. */
+    if (rc == -2) {
       fprintf(stderr, "\nTransfer cancelled by user. Incomplete file removed.\n");
       if (machine_output) {
         printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
@@ -239,7 +233,7 @@ static int run_ums_fill(const char *mount_path,
       printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
       fflush(stdout);
     }
-    fprintf(stderr, "Cancelled by user.\n");
+    fprintf(stderr, "Cancelled by user after %d complete file(s) (%lld MB).\n", chunks_written, copied_mb);
     return 130;
   }
 
@@ -273,10 +267,13 @@ static void print_usage(const char *prog)
           "Options:\n"
           "  --target-mb <N>     Target free space to leave in MiB (default: %lld, range: %lld-%lld)\n"
           "  --chunk-mb <N>      Max filler file size in MiB (default: %lld, range: %lld-%lld)\n"
-          "  --mount <path>      Target mounted Kindle volume directly (e.g. /Volumes/Kindle)\n"
+          "  --mount <path>      Use this mounted Kindle volume (USB Mass Storage), e.g. /Volumes/Kindle\n"
+          "  --mtp               Use an MTP Kindle only; never fall back to a mounted volume\n"
           "  -m, --machine-output Emit structured EVENT: lines on stdout (for GUI)\n"
           "  -v, --version       Print version and exit\n"
           "  -h, --help          Show this help message\n\n"
+          "Without --mount or --mtp, the tool looks for an MTP Kindle and for a mounted\n"
+          "Kindle volume (FAT/exFAT with documents/ and system/) and uses whichever it finds.\n\n"
           "Tip: For MTP Kindles, quit OpenMTP/Android File Transfer, replug fresh, and run:\n"
           "  caffeinate -is %s\n",
           KINDLEFILL_VERSION, prog,
@@ -289,6 +286,7 @@ int main(int argc, char **argv)
   long long target_free_mb = KF_DEFAULT_TARGET_MB;
   long long chunk_mb = KF_DEFAULT_CHUNK_MB;
   const char *mount_path = NULL;
+  int mtp_only = 0;
   int machine_output = 0;
 
   /* Pre-scan for machine-output so argument validation errors are also structured */
@@ -307,27 +305,48 @@ int main(int argc, char **argv)
       return 0;
     } else if (strcmp(argv[i], "--machine-output") == 0 || strcmp(argv[i], "-m") == 0) {
       machine_output = 1;
-    } else if (strcmp(argv[i], "--target-mb") == 0 && i + 1 < argc) {
-      if (!kf_parse_ll(argv[++i], &target_free_mb) || !kf_validate_target_mb(target_free_mb)) {
-        emit_error(machine_output, 4, "Invalid --target-mb value (allowed: 10-4096).");
+    } else if (strcmp(argv[i], "--mtp") == 0) {
+      mtp_only = 1;
+    } else if (strcmp(argv[i], "--target-mb") == 0 || strcmp(argv[i], "--chunk-mb") == 0 ||
+               strcmp(argv[i], "--mount") == 0) {
+      if (i + 1 >= argc) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "Missing value for %s.", argv[i]);
+        emit_error(machine_output, 4, msg);
         return 4;
       }
-    } else if (strcmp(argv[i], "--chunk-mb") == 0 && i + 1 < argc) {
-      if (!kf_parse_ll(argv[++i], &chunk_mb) || !kf_validate_chunk_mb(chunk_mb)) {
-        emit_error(machine_output, 4, "Invalid --chunk-mb value (allowed: 16-2048).");
-        return 4;
+      const char *opt = argv[i];
+      const char *val = argv[++i];
+      if (strcmp(opt, "--target-mb") == 0) {
+        if (!kf_parse_ll(val, &target_free_mb) || !kf_validate_target_mb(target_free_mb)) {
+          emit_error(machine_output, 4, "Invalid --target-mb value (allowed: 10-4096).");
+          return 4;
+        }
+      } else if (strcmp(opt, "--chunk-mb") == 0) {
+        if (!kf_parse_ll(val, &chunk_mb) || !kf_validate_chunk_mb(chunk_mb)) {
+          emit_error(machine_output, 4, "Invalid --chunk-mb value (allowed: 16-2048).");
+          return 4;
+        }
+      } else {
+        mount_path = val;
       }
-    } else if (strcmp(argv[i], "--mount") == 0 && i + 1 < argc) {
-      mount_path = argv[++i];
     } else {
-      fprintf(stderr, "Unknown option: %s\n", argv[i]);
-      print_usage(argv[0]);
+      char msg[160];
+      snprintf(msg, sizeof(msg), "Unknown option: %.100s (see --help).", argv[i]);
+      emit_error(machine_output, 4, msg);
       return 4;
     }
   }
 
+  if (mount_path != NULL && mtp_only) {
+    emit_error(machine_output, 4, "--mount and --mtp cannot be used together.");
+    return 4;
+  }
+
   signal(SIGINT, handle_signal);
   signal(SIGTERM, handle_signal);
+  /* If the GUI goes away, writes to stdout must not kill us mid-file. */
+  signal(SIGPIPE, SIG_IGN);
 
   if (mount_path != NULL) {
     if (!kf_validate_kindle_mount(mount_path, 1)) {
@@ -355,7 +374,7 @@ int main(int argc, char **argv)
     if (LIBMTP_Detect_Raw_Devices(&raw, &nraw) == 0 && nraw > 0) {
       break;
     }
-    if (kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
+    if (!mtp_only && kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
       found_ums = 1;
       break;
     }
@@ -381,7 +400,8 @@ int main(int argc, char **argv)
 
   if (nraw == 0) {
     emit_error(machine_output, 1,
-               "No Kindle found (neither MTP nor mounted USB Mass Storage volume). Unplug and replug the Kindle, then try again.");
+               mtp_only ? "No MTP Kindle found. Unlock the Kindle, check that it shows its USB screen, then unplug and replug it."
+                        : "No Kindle found (neither MTP nor a mounted Kindle volume). Unlock the Kindle, check that it shows its USB screen, then unplug and replug it.");
     return 1;
   }
 
@@ -391,7 +411,7 @@ int main(int argc, char **argv)
 
   if (device == NULL) {
     emit_error(machine_output, 2,
-               "Could not open MTP device. Make sure OpenMTP, Android File Transfer, or Image Capture are closed.");
+               "Could not open MTP device. Make sure OpenMTP, Android File Transfer, MacDroid, or Image Capture are closed.");
     return 2;
   }
 
@@ -432,7 +452,7 @@ int main(int argc, char **argv)
   int existing_fillers = 0;
   int update_files = 0;
 
-  LIBMTP_file_t *fl = LIBMTP_Get_Files_And_Folders(device, storage_id, 0);
+  LIBMTP_file_t *fl = kf_mtp_list_root(device, storage_id);
   for (LIBMTP_file_t *f = fl; f != NULL; f = f->next) {
     if (f->filename == NULL) continue;
     int k = kf_parse_filler_number(f->filename);
@@ -443,7 +463,7 @@ int main(int argc, char **argv)
       update_files++;
     }
   }
-  free_file_list(fl);
+  kf_mtp_free_list(fl);
 
   if (machine_output) {
     printf("EVENT:SCAN_RESULT\texisting_fillers=%d\tmax_filler_num=%d\tupdate_files=%d\n",
@@ -460,9 +480,8 @@ int main(int argc, char **argv)
   int chunks_written = 0;
 
   if (machine_output) {
-    long long planned_write = (remaining > KF_STOP_MARGIN_MB) ? (remaining - KF_LAST_RESERVE_MB) : 0;
     printf("EVENT:PLAN\ttarget_mb=%lld\tchunk_mb=%lld\tto_write_mb=%lld\n",
-           target_free_mb, chunk_mb, planned_write);
+           target_free_mb, chunk_mb, kf_planned_write_mb(remaining, chunk_mb));
     fflush(stdout);
   }
 
@@ -531,8 +550,14 @@ int main(int argc, char **argv)
 
     unlink(path);
 
-    if (g_cancelled) {
+    /* ret == 0 means the file arrived completely, even if Stop came during the last
+     * block: it is counted below and the loop then stops. */
+    if (ret != 0 && g_cancelled) {
       LIBMTP_Clear_Errorstack(device);
+      /* Best effort: remove the partially sent object so no truncated filler stays behind. */
+      if (gf->item_id != 0 && LIBMTP_Delete_Object(device, gf->item_id) != 0) {
+        LIBMTP_Clear_Errorstack(device);
+      }
       LIBMTP_destroy_file_t(gf);
       LIBMTP_Release_Device(device);
       fprintf(stderr, "\nTransfer cancelled by user. Temporary file removed.\n");
@@ -548,6 +573,7 @@ int main(int argc, char **argv)
       LIBMTP_Dump_Errorstack(device);
       LIBMTP_Clear_Errorstack(device);
       LIBMTP_destroy_file_t(gf);
+      LIBMTP_Release_Device(device);
       emit_error(machine_output, 5,
                  "Transfer failed. Unplug and replug the Kindle, then restart immediately - numbering continues automatically.");
       return 5;
@@ -574,7 +600,7 @@ int main(int argc, char **argv)
       printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
       fflush(stdout);
     }
-    fprintf(stderr, "Cancelled by user.\n");
+    fprintf(stderr, "Cancelled by user after %d complete file(s) (%lld MB).\n", chunks_written, copied_mb);
     return 130;
   }
 

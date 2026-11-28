@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Passive macOS IORegistry USB detection (`VID 0x1949` + kernel `IORegistryEntryID`) with automatic post-session disconnect lock and auto-unlock upon USB unplug/replug.
 - Native completion pop-up alerts and Dock attention notifications when operations finish.
 - Conflicting MTP app detection (OpenMTP, Android File Transfer, MacDroid, Send to Kindle) with one-click quit.
-- Built-in macOS sleep prevention (`IOPMAssertion`, equivalent to `caffeinate -is`).
+- Built-in macOS sleep prevention (`IOPMAssertion` against idle sleep, like `caffeinate -i`).
 - C tools (`kindlefill`, `kindleclean`, `kindlels`) using one MTP session per run with structured `--machine-output` events, configurable `--target-mb` and `--chunk-mb`, and clean `SIGINT`/`SIGTERM` cancellation.
 - Pure-C shared helper module (`mtp-core/kindle_common.h`) and unit test suite (`tests/test_kindle_common.c`).
 - Programmatic build-time `.icns` icon generator (`scripts/generate_icon.swift`) and automated privacy/hygiene audit script (`scripts/audit.py`).
@@ -30,9 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unit and CLI validation tests for UMS mount safety, label reading, chunk writing, and cancellation cleanup.
 - "Tested devices" table in the README (Kindle Colorsoft, Kindle Paperwhite 11th generation, Kindle 11th generation 2022) and a note that the Kindle must be unlocked and show its USB screen.
 - **Delete Filler & Update Downloads** cleanup that removes only filler files and downloaded, not yet installed update packages; it never changes or downgrades the installed firmware.
+- `--mtp` option for all three tools; the app passes it in MTP mode so a helper never falls back to a mounted volume.
+- Quitting during an operation asks for confirmation and stops the helper cleanly before the app exits; closing the window keeps the operation running.
+- Log file rotation (`kindlefill.log.1` after 1 MB) and `make lint` in CI.
 
 ### Security
 - Release builds only look for the bundled helper tools inside the app bundle and next to the executable, never in the current working directory.
+- Automatic Kindle volume detection only accepts FAT/exFAT volumes with folders named exactly `documents` and `system`, so a disk of the Mac is never filled or cleaned by mistake.
+- Over MTP, only files directly in the Kindle root are counted or deleted (root listing via `LIBMTP_FILES_AND_FOLDERS_ROOT`), and cleanup only matches the exact `FILLER_NNN.dat` names written by KindleFill.
 
-[Unreleased]: https://github.com/Jo-ReverseLab/kindle-mtp-filler/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Jo-ReverseLab/kindle-mtp-filler/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Jo-ReverseLab/kindle-storage-filler/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Jo-ReverseLab/kindle-storage-filler/releases/tag/v0.1.0

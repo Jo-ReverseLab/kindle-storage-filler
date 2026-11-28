@@ -52,6 +52,14 @@ static void test_filler_parsing(void)
   assert(kf_parse_filler_number("FILLER_-5.dat") == -1);
   assert(kf_parse_filler_number("OTHER_001.dat") == -1);
   assert(kf_parse_filler_number(NULL) == -1);
+
+  /* Only the exact names kindlefill writes count as filler files */
+  assert(kf_parse_filler_number("FILLER_notes.txt") == -1);
+  assert(kf_parse_filler_number("FILLER_001.dat.bak") == -1);
+  assert(kf_parse_filler_number("FILLER_001.txt") == -1);
+  assert(kf_parse_filler_number("FILLER_001") == -1);
+  assert(kf_is_filler_file("FILLER_notes.txt") == 0);
+  assert(kf_is_filler_file("FILLER_") == 0);
 }
 
 static void test_update_matching(void)
@@ -146,7 +154,7 @@ typedef struct {
   int calls;
   uint64_t last_sent;
   uint64_t last_total;
-  int cancel_after_first;
+  int cancel_at_call; /* 0 = never cancel, N = cancel on the Nth progress call */
   volatile sig_atomic_t *cancel_flag;
 } ums_test_progress_t;
 
@@ -156,7 +164,7 @@ static int ums_test_progress_cb(uint64_t sent, uint64_t total, const void *data)
   ctx->calls++;
   ctx->last_sent = sent;
   ctx->last_total = total;
-  if (ctx->cancel_after_first && ctx->cancel_flag != NULL) {
+  if (ctx->cancel_at_call > 0 && ctx->calls == ctx->cancel_at_call && ctx->cancel_flag != NULL) {
     *(ctx->cancel_flag) = 1;
     return 1;
   }
@@ -180,6 +188,18 @@ static void test_ums_validation_and_label(void)
 
   assert(mkdir(mock_root, 0700) == 0);
   assert(kf_validate_kindle_mount(mock_root, 0) == 0);
+
+  /* Folder names must match exactly: "Documents"/"System" (e.g. on a Mac disk) are rejected
+   * even on case-insensitive filesystems. */
+  char docs_upper[300], sys_upper[300];
+  snprintf(docs_upper, sizeof(docs_upper), "%s/Documents", mock_root);
+  snprintf(sys_upper, sizeof(sys_upper), "%s/System", mock_root);
+  assert(mkdir(docs_upper, 0700) == 0);
+  assert(mkdir(sys_upper, 0700) == 0);
+  assert(kf_validate_kindle_mount(mock_root, 0) == 0);
+  assert(rmdir(docs_upper) == 0);
+  assert(rmdir(sys_upper) == 0);
+
   assert(mkdir(docs_dir, 0700) == 0);
   assert(kf_validate_kindle_mount(mock_root, 0) == 0);
   assert(mkdir(sys_dir, 0700) == 0);
@@ -220,29 +240,43 @@ static void test_ums_write_filler_and_cancel(void)
   snprintf(path, sizeof(path), "/tmp/kf_ums_filler_%ld.dat", (long)getpid());
   unlink(path);
 
-  const uint64_t size_2mb = 2ULL * KF_BYTES_PER_MIB;
+  /* 32 MiB = two sync points (16 MiB each); progress is reported after each sync */
+  const uint64_t size_32mb = 32ULL * KF_BYTES_PER_MIB;
   volatile sig_atomic_t cancelled = 0;
   ums_test_progress_t pctx = {0, 0, 0, 0, &cancelled};
 
-  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, ums_test_progress_cb, &pctx) == 0);
+  assert(kf_ums_write_filler_file(path, size_32mb, &cancelled, ums_test_progress_cb, &pctx) == 0);
   assert(pctx.calls == 2);
-  assert(pctx.last_sent == size_2mb);
-  assert(pctx.last_total == size_2mb);
+  assert(pctx.last_sent == size_32mb);
+  assert(pctx.last_total == size_32mb);
 
   /* O_EXCL must refuse overwriting existing file */
-  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, NULL, NULL) == -1);
+  assert(kf_ums_write_filler_file(path, size_32mb, &cancelled, NULL, NULL) == -1);
 
   struct stat st;
   assert(stat(path, &st) == 0);
-  assert((uint64_t)st.st_size == size_2mb);
+  assert((uint64_t)st.st_size == size_32mb);
   assert(unlink(path) == 0);
 
   /* Cancellation mid-write must return -2 and delete the incomplete file */
   cancelled = 0;
   ums_test_progress_t cctx = {0, 0, 0, 1, &cancelled};
-  assert(kf_ums_write_filler_file(path, size_2mb, &cancelled, ums_test_progress_cb, &cctx) == -2);
+  assert(kf_ums_write_filler_file(path, size_32mb, &cancelled, ums_test_progress_cb, &cctx) == -2);
   assert(cctx.calls == 1);
   assert(stat(path, &st) != 0);
+
+  /* A cancel that arrives with the last block keeps the complete file */
+  cancelled = 0;
+  ums_test_progress_t lctx = {0, 0, 0, 2, &cancelled};
+  assert(kf_ums_write_filler_file(path, size_32mb, &cancelled, ums_test_progress_cb, &lctx) == 0);
+  assert(stat(path, &st) == 0);
+  assert((uint64_t)st.st_size == size_32mb);
+  assert(unlink(path) == 0);
+
+  /* Planned total matches the fill loop (Colorsoft run: 10908 free, target 80) */
+  assert(kf_planned_write_mb(10908 - 80, 512) == 10824);
+  assert(kf_planned_write_mb(8, 512) == 0);
+  assert(kf_planned_write_mb(13468 - 80, 512) == 13384);
 }
 
 int main(void)

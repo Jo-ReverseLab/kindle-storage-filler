@@ -1,8 +1,8 @@
-# kindle-mtp-filler (KindleFill)
+# Kindle Storage Filler (KindleFill)
 
 Native macOS GUI app and CLI tools to fill Kindle storage down to ~80 MB free before jailbreaking — preventing automatic over-the-air (OTA) firmware updates — and cleanly remove filler files afterward. Works with both **MTP** Kindles (such as the Kindle Colorsoft) and **USB Mass Storage** Kindles (such as the Paperwhite 11th generation).
 
-[![Build](https://github.com/Jo-ReverseLab/kindle-mtp-filler/actions/workflows/build.yml/badge.svg)](https://github.com/Jo-ReverseLab/kindle-mtp-filler/actions/workflows/build.yml)
+[![Build](https://github.com/Jo-ReverseLab/kindle-storage-filler/actions/workflows/build.yml/badge.svg)](https://github.com/Jo-ReverseLab/kindle-storage-filler/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
@@ -38,8 +38,9 @@ Other models probably work if they use one of the two modes. Reports from other 
 
 - **One C helper process per action.** `libmtp` transfers block on USB I/O. Running them in `kindlefill`, `kindleclean`, or `kindlels` keeps the SwiftUI app responsive, and **Stop** sends `SIGTERM` so the helper aborts the transfer and deletes its unfinished file.
 - **USB detection without touching MTP.** The app polls the macOS IORegistry for Amazon's vendor ID (`0x1949`) and the kernel `IORegistryEntryID`. A USB Mass Storage interface (`bInterfaceClass == 8`) tells it the two modes apart. It never opens an MTP session, so the Kindle's single usable session stays free, and a fresh unplug and replug is detected reliably.
-- **A safety check before every write.** In USB Mass Storage mode, the helpers only touch a path that is a separate filesystem and contains both `documents/` and `system/`. They refuse `/`, `/System`, and any ordinary folder on the Mac.
-- **Sparse files for MTP, streamed writes for USB drives.** Over MTP, each 512 MB chunk is a sparse temp file created with `O_CREAT | O_EXCL` and `ftruncate()`. It uses almost no space on the Mac while `libmtp` streams the full size to the Kindle. On a mounted Kindle, the helper writes zeros in 1 MiB blocks with `fsync()`, which gives steady progress and lets **Stop** remove the unfinished file at once.
+- **A safety check before every write.** In USB Mass Storage mode, the helpers only touch a path that is a separate filesystem and contains folders named exactly `documents` and `system`. They refuse `/`, `/System`, and any ordinary folder on the Mac, and automatic detection only considers FAT/exFAT volumes. In MTP mode, the app passes `--mtp`, so a helper never falls back to some mounted disk. Over MTP, only files directly in the Kindle root are counted or deleted, never files in subfolders.
+- **Sparse files for MTP, synced writes for USB drives.** Over MTP, each 512 MB chunk is a sparse temp file created with `O_CREAT | O_EXCL` and `ftruncate()`. It uses almost no space on the Mac while `libmtp` streams the full size to the Kindle. On a mounted Kindle, the helper writes zeros in 1 MiB blocks past the page cache and syncs every 16 MiB, so the progress bar shows data that really reached the Kindle and **Stop** removes the unfinished file within about a second.
+- **No half-written files on quit.** Quitting during an operation asks first and stops the helper cleanly before the app exits. Closing the window keeps the operation running.
 - **A small, tested protocol.** The helpers report progress as tab-separated `EVENT:` lines (`--machine-output`). Unit tests cover the shared C logic, the USB Mass Storage safety checks, and the Swift event parser, and CI builds and tests every push to `main` and every pull request on macOS.
 
 More detail: [docs/how-it-works.md](docs/how-it-works.md).
@@ -52,17 +53,17 @@ More detail: [docs/how-it-works.md](docs/how-it-works.md).
 - **Persistent activity log** — the live Activity Log in the app is also written with timestamps to `~/Library/Logs/KindleFill/kindlefill.log` (opened with the **Log File** button).
 - **Completion pop-up & Dock bounce** — alerts you with a summary dialog and Dock notification when Fill, Clean Up, Preview, or Inspect finishes.
 - **Conflicting app detection** — for MTP Kindles, warns if OpenMTP, Android File Transfer, MacDroid, or Send to Kindle is running and lets you quit them with one click.
-- **Built-in sleep prevention** — uses macOS `IOPMAssertion` (equivalent to `caffeinate -is`) so your Mac stays awake during a fill (about 10 to 20 minutes on a 16 GB Kindle).
+- **Built-in sleep prevention** — uses a macOS `IOPMAssertion` that prevents idle sleep (like `caffeinate -i`) so your Mac stays awake during a fill (about 10 to 20 minutes on a 16 GB Kindle).
 - **Resumable filling** — scans existing `FILLER_NNN.dat` files in the Kindle root and continues numbering automatically if USB drops mid-transfer.
 - **Configurable free-space target** — presets for `60 MB`, `80 MB (Recommended)`, and `90 MB` (KindleModding recommends 50–90 MB free), plus custom target and chunk sizes (`256 / 512 / 1024 MB`).
-- **Safe post-jailbreak cleanup** — preview (dry run) or delete all `FILLER_*.dat` files and downloaded, not yet installed update packages (`update*.bin` / `.partial`). The installed firmware is never changed or downgraded.
+- **Safe post-jailbreak cleanup** — preview (dry run) or delete the `FILLER_NNN.dat` files written by KindleFill and downloaded, not yet installed update packages (`update*.bin` / `.partial`) in the Kindle root. Other files, such as `FILLER_notes.txt`, are left alone. The installed firmware is never changed or downgraded.
 - **Standalone CLI tools** — `kindlefill`, `kindleclean`, and `kindlels` also work directly from Terminal.
 
 ## Requirements
 
 - **macOS 13.0 (Ventura) or newer** (Apple Silicon or Intel)
 - **Xcode Command Line Tools** (`xcode-select --install`)
-- **`libmtp` via [Homebrew](https://brew.sh)** (needed to build the helpers, also for USB Mass Storage Kindles):
+- **`libmtp` via [Homebrew](https://brew.sh)**. The helpers link against it when they are built and load it at run time, also for USB Mass Storage Kindles, so keep it installed:
   ```bash
   brew install libmtp   # or: brew bundle (uses the included Brewfile)
   ```
@@ -71,8 +72,8 @@ More detail: [docs/how-it-works.md](docs/how-it-works.md).
 ## Quick Start
 
 ```bash
-git clone https://github.com/Jo-ReverseLab/kindle-mtp-filler.git
-cd kindle-mtp-filler
+git clone https://github.com/Jo-ReverseLab/kindle-storage-filler.git
+cd kindle-storage-filler
 
 # Build KindleFill.app and the bundled C helpers
 make app
@@ -110,23 +111,23 @@ In detail:
 
 ## CLI Usage
 
-All three C tools are built into `build/` when you run `make cli` or `make app`. Without `--mount`, each tool looks for an MTP Kindle and for a mounted Kindle volume and uses whichever it finds.
+All three C tools are built into `build/` when you run `make cli` or `make app`. Without `--mount` or `--mtp`, each tool looks for an MTP Kindle and for a mounted Kindle volume (FAT/exFAT with `documents/` and `system/`) and uses whichever it finds.
 
 | Tool | Example | Description |
 | --- | --- | --- |
-| `kindlefill` | `caffeinate -is ./build/kindlefill` | Fills storage until ~80 MB free (`--target-mb`, `--chunk-mb`, `--mount`, `-m`). |
-| `kindleclean` | `./build/kindleclean -n` / `./build/kindleclean` | Dry-run preview (`-n`) or delete all `FILLER_*` and `update*.bin` / `.partial` files (`--mount`, `-m`). |
-| `kindlels` | `./build/kindlels [folder]` | Reports storage capacity/free space and lists root or subfolder entries (`--mount`, `-m`). |
+| `kindlefill` | `caffeinate -is ./build/kindlefill` | Fills storage until ~80 MB free (`--target-mb`, `--chunk-mb`, `--mount`, `--mtp`, `-m`). |
+| `kindleclean` | `./build/kindleclean -n` / `./build/kindleclean` | Dry-run preview (`-n`) or delete `FILLER_NNN.dat` and `update*.bin` / `.partial` files in the Kindle root (`--mount`, `--mtp`, `-m`). |
+| `kindlels` | `./build/kindlels [folder]` | Reports storage capacity/free space and lists root or subfolder entries (`--mount`, `--mtp`, `-m`). |
 
-`--mount <path>` targets a mounted Kindle directly, for example `./build/kindlefill --mount /Volumes/Kindle`. `-m` is short for `--machine-output` (structured `EVENT:` lines for the GUI), not for mount.
+`--mount <path>` targets a mounted Kindle directly, for example `./build/kindlefill --mount /Volumes/Kindle`. `--mtp` uses an MTP Kindle only and never falls back to a mounted volume. `-m` is short for `--machine-output` (structured `EVENT:` lines for the GUI), not for mount.
 
 ## How It Works
 
 1. **Find the Kindle:** Over MTP, the helper opens the device once via `LIBMTP_Open_Raw_Device_Uncached()` and reads free space from `device->storage`. On a mounted Kindle, it first checks that the volume really is a Kindle and then reads its free space from the filesystem.
-2. **Resume-aware numbering:** Lists the root folder to find the highest `FILLER_NNN.dat` index and warns about any `update*.bin` files.
+2. **Resume-aware numbering:** Lists only the root folder to find the highest `FILLER_NNN.dat` index and warns about any `update*.bin` files.
 3. **Write the chunks (default `512 MiB`):**
    - **MTP:** creates a sparse file in `/tmp` via `open(..., O_CREAT|O_EXCL, 0600)` + `ftruncate()`. On APFS this takes milliseconds and virtually zero local disk blocks, while `libmtp` streams full zero-bytes over USB to allocate real space on the Kindle.
-   - **USB Mass Storage:** writes the filler file directly on the Kindle in 1 MiB blocks and calls `fsync()`.
+   - **USB Mass Storage:** writes the filler file directly on the Kindle in 1 MiB blocks and syncs every 16 MiB.
 4. **Safety margin:** Stops once `remaining <= 8 MB` and reserves `4 MB` on the final chunk, typically leaving **~84 MB free** for an `80 MB` target so filesystem overhead never fills the device to 0 MB.
 5. **Clean cancellation:** Pressing **Stop** (or `Ctrl+C` in CLI) aborts the current write and deletes the unfinished file immediately.
 
@@ -186,7 +187,7 @@ pre-commit install
 | `2` | Device busy / cannot open | Quit OpenMTP, Android File Transfer, MacDroid, or Image Capture, then replug and retry. |
 | `3` | No storage info | Unlock the Kindle and check that it shows its USB screen, then replug. |
 | `4` | Invalid option or mount path | Check `--target-mb` / `--chunk-mb`. `--mount` must point to the Kindle volume itself (with `documents/` and `system/`), for example `/Volumes/Kindle`. |
-| `5` | Transfer interrupted | MTP Kindles: unplug and replug USB and wait for **Ready**. USB Mass Storage Kindles: check that the volume is still mounted. Then click **Fill Kindle Storage** again — numbering resumes automatically. |
+| `5` | Transfer interrupted, or files could not be deleted | MTP Kindles: unplug and replug USB and wait for **Ready**. USB Mass Storage Kindles: check that the volume is still mounted. Then run the action again — a fill resumes its numbering automatically. |
 
 Every session is also logged to `~/Library/Logs/KindleFill/kindlefill.log`. On MTP Kindles, the log names the device as the Kindle reports it over USB, which can include its serial number. Check the log before you share it.
 

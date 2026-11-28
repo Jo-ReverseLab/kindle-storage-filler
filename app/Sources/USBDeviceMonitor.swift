@@ -64,7 +64,7 @@ enum PassiveUSBScanner {
   }
 
   /// Passively walks IOService children of the USB device to detect USB Mass Storage
-  /// (bInterfaceClass == 8 / IOMedia BSD Name) and resolve its mounted /Volumes/ path.
+  /// (bInterfaceClass == 8) and resolve its mounted /Volumes/ path via the IOMedia BSD Name.
   private static func inspectTransport(for usbService: io_registry_entry_t) -> (USBTransportMode, String?) {
     var isMassStorage = false
     var bsdNames: [String] = []
@@ -94,7 +94,9 @@ enum PassiveUSBScanner {
       }
     }
 
-    if !isMassStorage && bsdNames.isEmpty {
+    // Only a Mass Storage interface means UMS. A BSD Name alone can also belong to
+    // other child nodes (e.g. a network interface) and must not switch the mode.
+    if !isMassStorage {
       return (.mtp, nil)
     }
 
@@ -135,13 +137,18 @@ enum PassiveUSBScanner {
     return nil
   }
 
+  /// Same rule as kf_validate_kindle_mount() in the C helpers: exact-case
+  /// "documents" and "system" folders (case-insensitive filesystems would also
+  /// accept "Documents" otherwise).
   private static func isValidKindleRoot(_ mountPath: String) -> Bool {
     let fm = FileManager.default
-    var isDir: ObjCBool = false
-    let docsPath = (mountPath as NSString).appendingPathComponent("documents")
-    let sysPath = (mountPath as NSString).appendingPathComponent("system")
-    return fm.fileExists(atPath: docsPath, isDirectory: &isDir) && isDir.boolValue
-      && fm.fileExists(atPath: sysPath, isDirectory: &isDir) && isDir.boolValue
+    guard let names = try? fm.contentsOfDirectory(atPath: mountPath) else { return false }
+    func hasExactDir(_ name: String) -> Bool {
+      var isDir: ObjCBool = false
+      let path = (mountPath as NSString).appendingPathComponent(name)
+      return names.contains(name) && fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+    return hasExactDir("documents") && hasExactDir("system")
   }
 
   private static func readFirmwareVersion(atMountPath mountPath: String) -> String? {

@@ -1,7 +1,7 @@
 // AppViewModel.swift - Central @MainActor state machine for KindleFill GUI.
-// Coordinates passive USB detection, automatic post-session disconnect/replug
-// tracking, conflicting-app checks, sleep inhibition, completion alerts, and
-// single-session MTP helper execution.
+// Coordinates passive USB detection (MTP and USB Mass Storage), automatic
+// post-session replug tracking for MTP Kindles, conflicting-app checks, sleep
+// inhibition, completion alerts, and helper process execution.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Jo-ReverseLab
 
@@ -70,13 +70,21 @@ final class AppViewModel: ObservableObject {
   private var lastActiveTransport: USBTransportMode = .mtp
   private var sessionStartedAt: Date?
   private var lastReceivedError: Bool = false
+  private var receivedCancelledEvent: Bool = false
+  private var userRequestedCancel: Bool = false
   private var pollTickCount: Int = 0
+  private var onRunFinished: (() -> Void)?
+
+  /// Log file is rotated to kindlefill.log.1 once it grows beyond this size.
+  private static let maxLogFileBytes: UInt64 = 1_000_000
 
   init() {
     if let libDir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
       let logDir = libDir.appendingPathComponent("Logs/KindleFill", isDirectory: true)
       try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-      self.logFileURL = logDir.appendingPathComponent("kindlefill.log")
+      let url = logDir.appendingPathComponent("kindlefill.log")
+      Self.rotateLogIfNeeded(url)
+      self.logFileURL = url
     } else {
       self.logFileURL = nil
     }
@@ -322,16 +330,23 @@ final class AppViewModel: ObservableObject {
 
   // MARK: - Actions
 
-  private func activeMountArguments() -> [String] {
-    if case .ready(let usb) = connectionState, let mountPath = usb.transport.mountPath {
-      return ["--mount", mountPath]
+  /// Tells the helper exactly which transport to use. In MTP mode `--mtp` stops
+  /// the helper from ever falling back to a mounted volume.
+  private func activeTransportArguments() -> [String] {
+    if case .ready(let usb) = connectionState {
+      if let mountPath = usb.transport.mountPath {
+        return ["--mount", mountPath]
+      }
+      if !usb.transport.isUMS {
+        return ["--mtp"]
+      }
     }
     return []
   }
 
   func startFill() {
     guard canStartAction else { return }
-    let mountArgs = activeMountArguments()
+    let mountArgs = activeTransportArguments()
     resetRunState(for: .fill(targetMB: targetFreeMB, chunkMB: chunkSizeMB))
     lastFillSummary = nil
 
@@ -348,7 +363,7 @@ final class AppViewModel: ObservableObject {
 
   func startClean(dryRun: Bool) {
     guard canStartAction else { return }
-    let mountArgs = activeMountArguments()
+    let mountArgs = activeTransportArguments()
     resetRunState(for: .clean(dryRun: dryRun))
     cleanEntries.removeAll()
     cleanSummary = nil
@@ -359,13 +374,16 @@ final class AppViewModel: ObservableObject {
     }
     args.append(contentsOf: mountArgs)
     appendLog(
-      .info, dryRun ? "Starting cleanup preview (dry run)..." : "Starting cleanup of FILLER_* and update*.bin files...")
+      .info,
+      dryRun
+        ? "Starting cleanup preview (dry run)..."
+        : "Starting cleanup of filler files and downloaded update packages...")
     launchWorker(tool: .clean, arguments: args)
   }
 
   func startInspect() {
     guard canStartAction else { return }
-    let mountArgs = activeMountArguments()
+    let mountArgs = activeTransportArguments()
     resetRunState(for: .inspect)
     inspectEntries.removeAll()
     inspectSummary = nil
@@ -379,17 +397,30 @@ final class AppViewModel: ObservableObject {
 
   func cancelCurrentOperation() {
     guard isRunning else { return }
+    userRequestedCancel = true
     statusHeadline = "Cancelling..."
-    statusDetail = "Stopping transfer and removing temporary file..."
+    if case .fill = activeAction {
+      statusDetail = "Stopping the transfer and removing the unfinished file..."
+    } else {
+      statusDetail = "Stopping..."
+    }
     appendLog(.warning, "Cancel requested by user.")
     runner.cancel()
   }
 
+  /// Stops a running helper before the app quits and calls `completion` once it
+  /// has exited, so it never dies mid-file when the GUI disappears.
+  func stopForQuit(completion: @escaping () -> Void) {
+    guard isRunning else {
+      completion()
+      return
+    }
+    onRunFinished = completion
+    cancelCurrentOperation()
+  }
+
   func handleAppWillTerminate() {
     pollTimer?.invalidate()
-    if isRunning {
-      runner.cancel()
-    }
     sleepInhibitor.stop()
     writeFileLogLine("=== KindleFill session ended ===")
   }
@@ -423,6 +454,8 @@ final class AppViewModel: ObservableObject {
     errorBanner = nil
     completionPopup = nil
     lastReceivedError = false
+    receivedCancelledEvent = false
+    userRequestedCancel = false
     plannedWriteMB = 0
     copiedMB = 0
     currentChunkName = ""
@@ -446,22 +479,23 @@ final class AppViewModel: ObservableObject {
   }
 
   private func launchWorker(tool: MTPWorkerRunner.HelperTool, arguments: [String]) {
+    // DispatchQueue.main.async keeps the helper's order (separate Tasks would not).
     let started = runner.start(
       tool: tool,
       arguments: arguments,
       onEvent: { [weak self] event in
-        Task { @MainActor in
-          self?.handleEvent(event)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self?.handleEvent(event) }
         }
       },
       onStderrLine: { [weak self] line in
-        Task { @MainActor in
-          self?.handleStderr(line)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self?.handleStderr(line) }
         }
       },
       onExit: { [weak self] status in
-        Task { @MainActor in
-          self?.handleExit(status)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self?.handleExit(status) }
         }
       }
     )
@@ -473,7 +507,7 @@ final class AppViewModel: ObservableObject {
       let msg = "Bundled helper '\(tool.rawValue)' was not found. Rebuild the app with 'make app'."
       errorBanner = ErrorBanner(
         code: -1,
-        title: "Missing MTP Helper Binary",
+        title: "Missing Helper Binary",
         message: msg,
         hint: "Run 'make app' in the project root (requires 'brew install libmtp')."
       )
@@ -488,7 +522,7 @@ final class AppViewModel: ObservableObject {
   private func handleEvent(_ event: WorkerEvent) {
     switch event {
     case .detecting(let attempt, let maxAttempts):
-      statusDetail = "Waiting for MTP device (attempt \(attempt)/\(maxAttempts))..."
+      statusDetail = "Looking for the Kindle (attempt \(attempt)/\(maxAttempts))..."
 
     case .device(let model):
       mtpModelName = model
@@ -569,7 +603,7 @@ final class AppViewModel: ObservableObject {
       let nextStepNote =
         lastActiveTransport.isUMS
         ? "Remember to eject the Kindle volume in Finder before unplugging USB."
-        : "Note: Modern MTP Kindles disconnect after each action. Unplug and replug the USB cable before running another action."
+        : "MTP Kindles disconnect after each action. Unplug and replug the USB cable before running another action."
       presentCompletionPopup(
         title: "Kindle Storage Fill Complete",
         message: "\(summary)\n\n\(nextStepNote)"
@@ -591,7 +625,7 @@ final class AppViewModel: ObservableObject {
       if dryRun {
         summary =
           matched == 0
-          ? "Preview complete: no FILLER_* or update*.bin files found."
+          ? "Preview complete: no filler files or downloaded update packages found."
           : "Preview complete: found \(matched) file(s) totalling \(StorageSnapshot.formatMB(matchedMB))."
       } else {
         summary =
@@ -633,18 +667,8 @@ final class AppViewModel: ObservableObject {
       )
 
     case .cancelled:
-      statusHeadline = "Cancelled"
-      statusDetail = "Operation stopped cleanly and temporary files were removed."
-      appendLog(.warning, statusDetail)
-      let cancelNextNote =
-        lastActiveTransport.isUMS
-        ? "You can resume immediately — numbering continues automatically."
-        : "Unplug and replug the USB cable before resuming — numbering continues automatically."
-      presentCompletionPopup(
-        title: "Operation Cancelled",
-        message:
-          "The transfer was stopped cleanly and incomplete files were removed.\n\n\(cancelNextNote)"
-      )
+      receivedCancelledEvent = true
+      presentCancelled()
 
     case .error(let code, let message):
       lastReceivedError = true
@@ -699,7 +723,14 @@ final class AppViewModel: ObservableObject {
         .info, "MTP session closed. Unplug and replug the Kindle USB cable to automatically unlock the next action.")
     }
 
-    if status != 0 && status != 130 && !lastReceivedError {
+    if userRequestedCancel && status != 0 && !lastReceivedError {
+      // Stopped by the user. If the helper had to be killed it could not report
+      // CANCELLED itself, so show the cancel result here instead of an error.
+      if !receivedCancelledEvent {
+        appendLog(.warning, "Helper stopped (exit status \(status)).")
+        presentCancelled()
+      }
+    } else if status != 0 && status != 130 && !lastReceivedError {
       errorBanner = makeErrorBanner(
         code: Int(status),
         message: "Helper exited unexpectedly with status \(status)."
@@ -709,6 +740,44 @@ final class AppViewModel: ObservableObject {
       appendLog(.error, "Helper process exited with code \(status).")
     }
     activeAction = nil
+
+    if let finished = onRunFinished {
+      onRunFinished = nil
+      finished()
+    }
+  }
+
+  private func presentCancelled() {
+    let what: String
+    let nextStep: String
+    switch activeAction {
+    case .fill:
+      what =
+        "The fill was stopped. Complete FILLER files stay on the Kindle; the unfinished file was removed."
+      nextStep =
+        lastActiveTransport.isUMS
+        ? "You can resume immediately — numbering continues automatically."
+        : "Unplug and replug the USB cable before resuming — numbering continues automatically."
+    case .clean(let dryRun):
+      what =
+        dryRun
+        ? "The preview was stopped. Nothing was changed on the Kindle."
+        : "Cleanup was stopped. Files already deleted stay deleted; nothing else was changed."
+      nextStep =
+        lastActiveTransport.isUMS
+        ? "You can run Clean Up again at any time."
+        : "Unplug and replug the USB cable before the next action."
+    case .inspect, .none:
+      what = "The inspection was stopped. Nothing was changed on the Kindle."
+      nextStep =
+        lastActiveTransport.isUMS
+        ? "You can start the next action immediately."
+        : "Unplug and replug the USB cable before the next action."
+    }
+    statusHeadline = "Cancelled"
+    statusDetail = what
+    appendLog(.warning, what)
+    presentCompletionPopup(title: "Operation Cancelled", message: "\(what)\n\n\(nextStep)")
   }
 
   private func updateSpeedAndETA() {
@@ -741,31 +810,48 @@ final class AppViewModel: ObservableObject {
         title: "No Kindle Device Found",
         message: message,
         hint:
-          "Unplug the USB cable, plug it back in fresh, unlock the Kindle screen, and wait for the green Ready badge (MTP or /Volumes/Kindle)."
+          "Unlock the Kindle and check that it shows its USB screen. Then unplug and replug the cable and wait for the green Ready badge."
       )
     case 2:
       return ErrorBanner(
         code: code,
         title: "USB Device Busy",
         message: message,
-        hint: "Quit OpenMTP, Android File Transfer, or Image Capture, then replug the Kindle and retry."
+        hint: "Quit OpenMTP, Android File Transfer, MacDroid, or Image Capture, then replug the Kindle and retry."
       )
     case 3:
       return ErrorBanner(
         code: code,
         title: "Storage Unavailable",
         message: message,
-        hint: "Make sure the Kindle is awake/unlocked and mounted or in MTP mode, then retry."
+        hint: "Unlock the Kindle and check that it shows its USB screen, then retry."
       )
     case 5:
+      if case .fill = activeAction {
+        return ErrorBanner(
+          code: code,
+          title: "Transfer Interrupted",
+          message: message,
+          hint:
+            lastActiveTransport.isUMS
+            ? "Make sure the Kindle volume is still mounted, then click Fill Kindle Storage again — numbering resumes automatically."
+            : "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
+        )
+      }
+      let title: String
+      if case .clean = activeAction {
+        title = "Cleanup Incomplete"
+      } else {
+        title = "Operation Incomplete"
+      }
       return ErrorBanner(
         code: code,
-        title: "Transfer Interrupted",
+        title: title,
         message: message,
         hint:
           lastActiveTransport.isUMS
-          ? "Make sure /Volumes/Kindle is still mounted, then click Fill Kindle Storage again — numbering resumes automatically."
-          : "Unplug and replug the Kindle — once Ready turns green, click Fill Kindle Storage again to resume automatically."
+          ? "Make sure the Kindle volume is still mounted, then run the action again."
+          : "Unplug and replug the Kindle — once Ready turns green, run the action again."
       )
     default:
       return ErrorBanner(
@@ -792,6 +878,16 @@ final class AppViewModel: ObservableObject {
     case .detail: tag = "DETAIL"
     }
     writeFileLogLine("[\(fileLogFormatter.string(from: entry.timestamp))] [\(tag)] \(message)")
+  }
+
+  private static func rotateLogIfNeeded(_ url: URL) {
+    let fm = FileManager.default
+    guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+      let size = attrs[.size] as? UInt64, size > maxLogFileBytes
+    else { return }
+    let previous = url.appendingPathExtension("1")
+    try? fm.removeItem(at: previous)
+    try? fm.moveItem(at: url, to: previous)
   }
 
   private func writeFileLogLine(_ line: String) {

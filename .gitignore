@@ -24,6 +24,7 @@ xcuserdata/
 *.xcuserstate
 
 # Secrets & local config
+.audit-private-terms
 .env
 .env.*
 !.env.example

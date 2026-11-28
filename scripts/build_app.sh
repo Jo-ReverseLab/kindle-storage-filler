@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_app.sh - Builds the standalone macOS KindleFill.app bundle + C MTP helpers.
+# build_app.sh - Builds the standalone macOS KindleFill.app bundle + C helpers (MTP and USB Mass Storage).
 # Stages and signs in /tmp to avoid iCloud Drive (fileproviderd) xattr detritus
 # when the repository lives inside ~/Documents or ~/Desktop.
 # SPDX-License-Identifier: MIT
@@ -30,7 +30,7 @@ MODULE_CACHE="$BUILD_DIR/.module-cache"
 mkdir -p "$MODULE_CACHE"
 export CLANG_MODULE_CACHE_PATH="$MODULE_CACHE"
 
-echo "==> Building single-session C MTP helpers..."
+echo "==> Building C helpers..."
 for tool in kindlefill kindleclean kindlels; do
   cc -O2 -std=c11 -Wall -Wextra -Werror \
     "$ROOT_DIR/mtp-core/$tool.c" \

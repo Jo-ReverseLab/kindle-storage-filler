@@ -1,8 +1,9 @@
 /* kindle_ums.h - Pure-C USB Mass Storage (UMS) helpers for Kindle tools.
  *
- * Supports Kindles that mount as a standard FAT32 volume under /Volumes/Kindle
- * (e.g. Kindle Paperwhite 11th Gen / PW5, even on firmware 5.19.2) using the
- * exact same safety rules and chunking logic as the single-session MTP path.
+ * Supports Kindles that mount as a FAT volume under /Volumes/Kindle (e.g. Kindle
+ * Paperwhite 11th gen and Kindle 11th gen 2022 on firmware 5.19.2) using the same
+ * chunking rules as the MTP path, plus strict checks that the target really is a
+ * Kindle volume and never a disk of the Mac.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Jo-ReverseLab
@@ -37,6 +38,12 @@ static inline int kf_is_dir(const char *path)
   return S_ISDIR(st.st_mode) ? 1 : 0;
 }
 
+/* Returns 1 if dir contains a subdirectory named exactly `name` (case-sensitive).
+ * stat() alone is not enough: APFS, HFS+ and FAT are case-insensitive, so
+ * "Documents" would also match "documents".
+ */
+static inline int kf_has_exact_subdir(const char *dir, const char *name);
+
 static inline int kf_join_path(const char *dir, const char *name, char *out, size_t out_size)
 {
   if (dir == NULL || name == NULL || out == NULL || out_size == 0) return -1;
@@ -68,14 +75,34 @@ static inline int kf_validate_kindle_mount(const char *path, int require_separat
     if (st.st_dev == root_st.st_dev) return 0;
   }
 
-  char sub[PATH_MAX];
-  if (kf_join_path(path, "documents", sub, sizeof(sub)) != 0 || !kf_is_dir(sub)) return 0;
-  if (kf_join_path(path, "system", sub, sizeof(sub)) != 0 || !kf_is_dir(sub)) return 0;
+  if (!kf_has_exact_subdir(path, "documents")) return 0;
+  if (!kf_has_exact_subdir(path, "system")) return 0;
 
   return 1;
 }
 
+static inline int kf_has_exact_subdir(const char *dir, const char *name)
+{
+  if (dir == NULL || name == NULL) return 0;
+  DIR *dp = opendir(dir);
+  if (dp == NULL) return 0;
+  int found = 0;
+  struct dirent *de = NULL;
+  while ((de = readdir(dp)) != NULL) {
+    if (strcmp(de->d_name, name) == 0) {
+      char sub[PATH_MAX];
+      found = (kf_join_path(dir, name, sub, sizeof(sub)) == 0 && kf_is_dir(sub)) ? 1 : 0;
+      break;
+    }
+  }
+  closedir(dp);
+  return found;
+}
+
 /* Auto-discovers a mounted Kindle USB Mass Storage volume under /Volumes/.
+ * Only FAT/exFAT volumes (the format Kindles use) that pass
+ * kf_validate_kindle_mount() are accepted, so an APFS or HFS+ disk of the Mac
+ * that happens to contain "documents" and "system" folders is never chosen.
  * Returns 1 if found (writing the mount path into out_path), 0 otherwise.
  */
 static inline int kf_find_kindle_mount(char *out_path, size_t out_size)
@@ -97,24 +124,17 @@ static inline int kf_find_kindle_mount(char *out_path, size_t out_size)
   }
 
   int found = 0;
-  /* Pass 1: prefer msdos/exfat volumes under /Volumes/ (standard Kindle UMS) */
-  for (int pass = 0; pass < 2 && !found; pass++) {
-    for (int i = 0; i < n; i++) {
-      const char *mnt = mounts[i].f_mntonname;
-      if (strncmp(mnt, "/Volumes/", 9) != 0) continue;
-      if (pass == 0) {
-        int is_fat = (strcmp(mounts[i].f_fstypename, "msdos") == 0 ||
-                      strcmp(mounts[i].f_fstypename, "exfat") == 0);
-        int is_kindle_name = (strncmp(mnt + 9, "Kindle", 6) == 0);
-        if (!is_fat && !is_kindle_name) continue;
-      }
-      if (kf_validate_kindle_mount(mnt, 1)) {
-        size_t len = strlen(mnt);
-        if (len + 1 <= out_size) {
-          memcpy(out_path, mnt, len + 1);
-          found = 1;
-          break;
-        }
+  for (int i = 0; i < n && !found; i++) {
+    const char *mnt = mounts[i].f_mntonname;
+    if (strncmp(mnt, "/Volumes/", 9) != 0) continue;
+    int is_fat = (strcmp(mounts[i].f_fstypename, "msdos") == 0 ||
+                  strcmp(mounts[i].f_fstypename, "exfat") == 0);
+    if (!is_fat) continue;
+    if (kf_validate_kindle_mount(mnt, 1)) {
+      size_t len = strlen(mnt);
+      if (len + 1 <= out_size) {
+        memcpy(out_path, mnt, len + 1);
+        found = 1;
       }
     }
   }
@@ -167,14 +187,19 @@ static inline int kf_ums_storage_info(const char *mount_path, uint64_t *free_byt
   return 0;
 }
 
-/* Writes a real zero-filled file of exact length `total_bytes` in 1 MiB blocks
- * so FAT32 volumes report smooth live progress and cancel cleanly on SIGTERM.
+/* Writes a real zero-filled file of exact length `total_bytes` in 1 MiB blocks.
+ * FAT volumes have no sparse files, so every byte is written. The page cache is
+ * bypassed (F_NOCACHE) and the file is synced every KF_UMS_SYNC_BYTES, and
+ * progress is only reported after a sync, so the progress bar follows data that
+ * really reached the Kindle and Stop never waits for one long final flush.
  *
  * Returns:
- *   0  on success
+ *   0  on success (complete file kept, even if a cancel arrived after the last block)
  *  -2  if cancelled (incomplete file is unlinked)
  *  -1  on error (incomplete file is unlinked, errno preserved)
  */
+#define KF_UMS_SYNC_BYTES (16ULL * KF_BYTES_PER_MIB)
+
 static inline int kf_ums_write_filler_file(const char *full_path,
                                            uint64_t total_bytes,
                                            volatile sig_atomic_t *cancelled,
@@ -188,6 +213,9 @@ static inline int kf_ums_write_filler_file(const char *full_path,
 
   int fd = open(full_path, O_CREAT | O_EXCL | O_WRONLY, 0600);
   if (fd < 0) return -1;
+#ifdef F_NOCACHE
+  (void)fcntl(fd, F_NOCACHE, 1); /* best effort; not all filesystems support it */
+#endif
 
   const size_t buf_size = (size_t)KF_BYTES_PER_MIB;
   unsigned char *zero_buf = (unsigned char *)calloc(1, buf_size);
@@ -229,8 +257,14 @@ static inline int kf_ums_write_filler_file(const char *full_path,
     if (rc != 0) break;
 
     written += step;
-    if (progress_fn != NULL) {
-      if (progress_fn(written, total_bytes, cb_data) != 0) {
+    if (written % KF_UMS_SYNC_BYTES == 0 || written == total_bytes) {
+      if (fsync(fd) != 0 && errno != EINVAL && errno != ENOTSUP) {
+        saved_errno = errno;
+        rc = -1;
+        break;
+      }
+      if (progress_fn != NULL && progress_fn(written, total_bytes, cb_data) != 0 &&
+          written < total_bytes) {
         rc = -2;
         break;
       }
@@ -238,13 +272,6 @@ static inline int kf_ums_write_filler_file(const char *full_path,
   }
 
   free(zero_buf);
-
-  if (rc == 0) {
-    if (fsync(fd) != 0 && errno != EINVAL && errno != ENOTSUP) {
-      saved_errno = errno;
-      rc = -1;
-    }
-  }
 
   if (close(fd) != 0 && rc == 0) {
     saved_errno = errno;

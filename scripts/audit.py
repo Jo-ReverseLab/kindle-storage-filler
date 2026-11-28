@@ -29,10 +29,30 @@ PRIVACY_PATTERNS = [
     ("Local Linux home path", re.compile(r"/home/[A-Za-z0-9._-]+/")),
     ("Private LAN IPv4 (192.168.x.x)", re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b")),
     ("Private LAN IPv4 (10.x.x.x)", re.compile(r"\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")),
-    ("Internal customer/project term", re.compile(r"(?i)\b(?:REDACTED|REDACTED|REDACTED|REDACTED|REDACTED)\b")),
     ("Personal email address", re.compile(r"[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com|example\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
     ("Unresolved TODO/FIXME", re.compile(r"\b(?:TODO|FIXME|XXX)\b")),
 ]
+
+# Customer or project names that must never be published. They are kept out of
+# the repo: one term per line in the untracked file .audit-private-terms, or
+# comma-separated in the AUDIT_PRIVATE_TERMS environment variable.
+PRIVATE_TERMS_FILE = ".audit-private-terms"
+
+
+def load_private_terms_pattern(root: Path):
+    terms = []
+    env = os.environ.get("AUDIT_PRIVATE_TERMS", "")
+    terms += [t.strip() for t in env.split(",") if t.strip()]
+    terms_file = root / PRIVATE_TERMS_FILE
+    if terms_file.is_file():
+        for raw in terms_file.read_text(encoding="utf-8").splitlines():
+            term = raw.strip()
+            if term and not term.startswith("#"):
+                terms.append(term)
+    if not terms:
+        return None
+    return re.compile(r"(?i)\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b")
+
 
 ALLOWED_MEDIA_DIR = "docs/images/"
 ALLOWED_MEDIA_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif"}
@@ -56,6 +76,10 @@ def is_mach_o(path: Path) -> bool:
 def audit(root: Path) -> int:
     findings = []
     scanned = 0
+    privacy_patterns = list(PRIVACY_PATTERNS)
+    private_terms = load_private_terms_pattern(root)
+    if private_terms is not None:
+        privacy_patterns.append(("Internal customer/project term", private_terms))
 
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -64,7 +88,7 @@ def audit(root: Path) -> int:
             rel = fpath.relative_to(root).as_posix()
 
             # Skip self so regex definitions do not trigger false positives
-            if rel == "scripts/audit.py":
+            if rel in ("scripts/audit.py", PRIVATE_TERMS_FILE):
                 continue
 
             scanned += 1
@@ -94,7 +118,7 @@ def audit(root: Path) -> int:
                 for label, pattern in SECRET_PATTERNS:
                     if pattern.search(line):
                         findings.append(f"[SECRET] {label} at {rel}:{lineno}")
-                for label, pattern in PRIVACY_PATTERNS:
+                for label, pattern in privacy_patterns:
                     if pattern.search(line):
                         findings.append(f"[PRIVACY] {label} at {rel}:{lineno}: {line.strip()[:80]}")
 

@@ -1,15 +1,15 @@
-// MTPWorkerRunner.swift - Launches bundled single-session C MTP helper tools
-// and streams structured EVENT: lines and stderr output back to the GUI.
+// MTPWorkerRunner.swift - Launches the bundled C helper tools (MTP or USB Mass
+// Storage) and streams their structured EVENT: lines and stderr output back to
+// the GUI.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Jo-ReverseLab
 
 import Foundation
 
 final class MTPWorkerRunner: @unchecked Sendable {
+  /// Serial queue that owns all mutable state and delivers every callback in order.
   private let queue = DispatchQueue(label: "io.github.jo-reverselab.kindlefill.worker")
   private var process: Process?
-  private var stdoutBuffer = ""
-  private var stderrBuffer = ""
   private var cancelScheduled = false
 
   enum HelperTool: String {
@@ -56,6 +56,9 @@ final class MTPWorkerRunner: @unchecked Sendable {
     return nil
   }
 
+  /// Starts a helper. All callbacks run on one serial queue in the order the
+  /// helper produced them, and `onExit` always comes last, after both output
+  /// streams have been read to the end.
   func start(
     tool: HelperTool,
     arguments: [String],
@@ -76,105 +79,89 @@ final class MTPWorkerRunner: @unchecked Sendable {
     proc.standardOutput = stdoutPipe
     proc.standardError = stderrPipe
 
+    let finished = DispatchGroup()
+    finished.enter()  // process exit
+    proc.terminationHandler = { _ in finished.leave() }
+
     queue.sync {
       self.process = proc
-      self.stdoutBuffer = ""
-      self.stderrBuffer = ""
       self.cancelScheduled = false
-    }
-
-    stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-      let data = handle.availableData
-      guard !data.isEmpty, let self = self else { return }
-      if let chunk = String(data: data, encoding: .utf8) {
-        self.queue.async {
-          self.stdoutBuffer.append(chunk)
-          while let nl = self.stdoutBuffer.firstIndex(of: "\n") {
-            let line = String(self.stdoutBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
-            self.stdoutBuffer.removeSubrange(...nl)
-            if let event = WorkerEventParser.parse(line: line) {
-              onEvent(event)
-            }
-          }
-        }
-      }
-    }
-
-    stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-      let data = handle.availableData
-      guard !data.isEmpty, let self = self else { return }
-      if let chunk = String(data: data, encoding: .utf8) {
-        self.queue.async {
-          self.stderrBuffer.append(chunk)
-          while let nl = self.stderrBuffer.firstIndex(of: "\n") {
-            let line = String(self.stderrBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
-            self.stderrBuffer.removeSubrange(...nl)
-            if !line.isEmpty {
-              onStderrLine(line)
-            }
-          }
-        }
-      }
-    }
-
-    proc.terminationHandler = { [weak self] terminated in
-      stdoutPipe.fileHandleForReading.readabilityHandler = nil
-      stderrPipe.fileHandleForReading.readabilityHandler = nil
-
-      // Drain any remaining buffered bytes
-      let remOut = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-      let remErr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-
-      self?.queue.async {
-        if let s = String(data: remOut, encoding: .utf8), !s.isEmpty {
-          self?.stdoutBuffer.append(s)
-        }
-        if let buf = self?.stdoutBuffer, !buf.isEmpty {
-          for raw in buf.split(separator: "\n") {
-            let line = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if let event = WorkerEventParser.parse(line: line) {
-              onEvent(event)
-            }
-          }
-          self?.stdoutBuffer = ""
-        }
-
-        if let s = String(data: remErr, encoding: .utf8), !s.isEmpty {
-          self?.stderrBuffer.append(s)
-        }
-        if let buf = self?.stderrBuffer, !buf.isEmpty {
-          for raw in buf.split(separator: "\n") {
-            let line = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty {
-              onStderrLine(line)
-            }
-          }
-          self?.stderrBuffer = ""
-        }
-
-        self?.process = nil
-        onExit(terminated.terminationStatus)
-      }
     }
 
     do {
       try proc.run()
-      return true
     } catch {
       queue.sync { self.process = nil }
       return false
     }
+
+    readLines(from: stdoutPipe.fileHandleForReading, group: finished) { line in
+      if let event = WorkerEventParser.parse(line: line) {
+        onEvent(event)
+      }
+    }
+    readLines(from: stderrPipe.fileHandleForReading, group: finished) { line in
+      if !line.isEmpty {
+        onStderrLine(line)
+      }
+    }
+
+    finished.notify(queue: queue) { [weak self] in
+      self?.process = nil
+      onExit(proc.terminationStatus)
+    }
+    return true
   }
 
-  func cancel() {
+  /// Reads a pipe until EOF on a background thread. Bytes are split on "\n"
+  /// before decoding, so a multibyte UTF-8 character that straddles two reads
+  /// never makes a line (and its EVENT) disappear.
+  private func readLines(
+    from handle: FileHandle,
+    group: DispatchGroup,
+    onLine: @escaping @Sendable (String) -> Void
+  ) {
+    group.enter()
+    let queue = self.queue
+    DispatchQueue.global(qos: .userInitiated).async {
+      var buffer = Data()
+      func flushLine(_ lineData: Data) {
+        let text = String(decoding: lineData, as: UTF8.self)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        queue.sync { onLine(text) }
+      }
+      while true {
+        let chunk = handle.availableData
+        if chunk.isEmpty { break }  // EOF
+        buffer.append(chunk)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+          let lineData = buffer[buffer.startIndex..<newline]
+          buffer.removeSubrange(buffer.startIndex...newline)
+          flushLine(Data(lineData))
+        }
+      }
+      if !buffer.isEmpty {
+        flushLine(buffer)
+      }
+      group.leave()
+    }
+  }
+
+  var isRunning: Bool {
+    queue.sync { process?.isRunning == true }
+  }
+
+  /// Sends SIGTERM so the helper aborts the transfer and removes its unfinished
+  /// file; escalates to SIGKILL if it has not exited after `killAfter` seconds.
+  func cancel(killAfter: TimeInterval = 10) {
     queue.async { [weak self] in
       guard let self = self, let proc = self.process, proc.isRunning else { return }
-      proc.terminate()  // Sends SIGTERM so C tool aborts libmtp and removes /tmp file
+      proc.terminate()
 
       if !self.cancelScheduled {
         self.cancelScheduled = true
         let pid = proc.processIdentifier
-        self.queue.asyncAfter(deadline: .now() + 2.5) {
+        self.queue.asyncAfter(deadline: .now() + killAfter) {
           if proc.isRunning {
             kill(pid, SIGKILL)
           }

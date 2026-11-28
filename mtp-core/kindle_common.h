@@ -1,4 +1,4 @@
-/* kindle_common.h - Shared pure-C helpers for single-session Kindle MTP tools.
+/* kindle_common.h - Shared pure-C helpers for the Kindle tools (MTP and USB Mass Storage).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Jo-ReverseLab
@@ -43,18 +43,14 @@ static inline int kf_validate_chunk_mb(long long chunk_mb)
   return (chunk_mb >= KF_MIN_CHUNK_MB && chunk_mb <= KF_MAX_CHUNK_MB) ? 1 : 0;
 }
 
-static inline int kf_is_filler_file(const char *filename)
-{
-  if (filename == NULL) return 0;
-  return strncmp(filename, "FILLER_", 7) == 0 ? 1 : 0;
-}
-
-/* Extracts the numeric index from filenames like "FILLER_001.dat".
- * Returns -1 if not a valid filler filename.
+/* Extracts the numeric index from filler filenames written by kindlefill,
+ * which are exactly "FILLER_<digits>.dat" (e.g. "FILLER_001.dat").
+ * Returns -1 for any other name, so user files such as "FILLER_notes.txt"
+ * are never counted or deleted.
  */
 static inline int kf_parse_filler_number(const char *filename)
 {
-  if (!kf_is_filler_file(filename)) return -1;
+  if (filename == NULL || strncmp(filename, "FILLER_", 7) != 0) return -1;
   const char *p = filename + 7;
   if (!isdigit((unsigned char)*p)) return -1;
 
@@ -62,7 +58,14 @@ static inline int kf_parse_filler_number(const char *filename)
   char *end = NULL;
   long val = strtol(p, &end, 10);
   if (errno != 0 || end == p || val < 0 || val > INT_MAX) return -1;
+  if (strcmp(end, ".dat") != 0) return -1;
   return (int)val;
+}
+
+/* Returns 1 for filler files written by kindlefill ("FILLER_<digits>.dat"). */
+static inline int kf_is_filler_file(const char *filename)
+{
+  return kf_parse_filler_number(filename) >= 0 ? 1 : 0;
 }
 
 /* Matches leftover Kindle OTA update files such as "update.bin.tmp.partial". */
@@ -83,6 +86,18 @@ static inline long long kf_next_chunk_mb(long long remaining_mb, long long max_c
   long long limit = remaining_mb - KF_LAST_RESERVE_MB;
   long long chunk = (max_chunk_mb < limit) ? max_chunk_mb : limit;
   return (chunk >= 1) ? chunk : 0;
+}
+
+/* Total MiB a fill will write, using the same chunk rules as the fill loop. */
+static inline long long kf_planned_write_mb(long long remaining_mb, long long max_chunk_mb)
+{
+  long long total = 0;
+  long long chunk;
+  while ((chunk = kf_next_chunk_mb(remaining_mb, max_chunk_mb)) > 0) {
+    total += chunk;
+    remaining_mb -= chunk;
+  }
+  return total;
 }
 
 /* Creates a sparse ("holey") file of the exact byte length without writing

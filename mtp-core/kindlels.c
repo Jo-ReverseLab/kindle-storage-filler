@@ -1,5 +1,6 @@
 /* kindlels.c - Inspects Kindle storage and lists files in the root or a
- * subfolder in a SINGLE MTP session.
+ * subfolder. Works over MTP (single session) and on mounted USB Mass Storage
+ * Kindles.
  *
  * Build:
  *   P="$(brew --prefix)"
@@ -7,7 +8,7 @@
  *     -I"$P/include" -I"$P/include/libmtp" -L"$P/lib" -lmtp
  *
  * Usage:
- *   ./kindlels [--machine-output|-m] [folder]
+ *   ./kindlels [--mount <path> | --mtp] [--machine-output|-m] [folder]
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Jo-ReverseLab
@@ -20,6 +21,7 @@
 #include <unistd.h>
 
 #include "kindle_common.h"
+#include "kindle_mtp.h"
 #include "kindle_ums.h"
 
 static volatile sig_atomic_t g_cancelled = 0;
@@ -28,16 +30,6 @@ static void handle_signal(int sig)
 {
   (void)sig;
   g_cancelled = 1;
-}
-
-static void free_file_list(LIBMTP_file_t *list)
-{
-  LIBMTP_file_t *cur = list;
-  while (cur != NULL) {
-    LIBMTP_file_t *next = cur->next;
-    LIBMTP_destroy_file_t(cur);
-    cur = next;
-  }
 }
 
 static void emit_error(int machine_output, int code, const char *msg)
@@ -55,14 +47,14 @@ static uint32_t find_folder(LIBMTP_mtpdevice_t *device, const char *folder)
 {
   uint32_t found = 0;
   for (LIBMTP_devicestorage_t *s = device->storage; s != NULL && found == 0; s = s->next) {
-    LIBMTP_file_t *fl = LIBMTP_Get_Files_And_Folders(device, s->id, 0);
+    LIBMTP_file_t *fl = kf_mtp_list_root(device, s->id);
     for (LIBMTP_file_t *f = fl; f != NULL; f = f->next) {
-      if (f->filename != NULL && f->filesize == 0 && strcmp(f->filename, folder) == 0) {
+      if (f->filename != NULL && f->filetype == LIBMTP_FILETYPE_FOLDER && strcmp(f->filename, folder) == 0) {
         found = f->item_id;
         break;
       }
     }
-    free_file_list(fl);
+    kf_mtp_free_list(fl);
   }
   return found;
 }
@@ -171,6 +163,7 @@ static int run_ums_ls(const char *mount_path, const char *folder, int machine_ou
       printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
       fflush(stdout);
     }
+    fprintf(stderr, "Cancelled by user.\n");
     return 130;
   }
 
@@ -188,10 +181,13 @@ static void print_usage(const char *prog)
           "kindlels %s - Inspect Kindle storage and list files via MTP or USB Mass Storage\n\n"
           "Usage: %s [options] [folder]\n\n"
           "Options:\n"
-          "  --mount <path>       Target mounted Kindle volume directly (e.g. /Volumes/Kindle)\n"
+          "  --mount <path>       Use this mounted Kindle volume (USB Mass Storage), e.g. /Volumes/Kindle\n"
+          "  --mtp                Use an MTP Kindle only; never fall back to a mounted volume\n"
           "  -m, --machine-output Emit structured EVENT: lines on stdout (for GUI)\n"
           "  -v, --version        Print version and exit\n"
-          "  -h, --help           Show this help message\n",
+          "  -h, --help           Show this help message\n\n"
+          "Without --mount or --mtp, the tool looks for an MTP Kindle and for a mounted\n"
+          "Kindle volume (FAT/exFAT with documents/ and system/) and uses whichever it finds.\n",
           KINDLEFILL_VERSION, prog);
 }
 
@@ -199,6 +195,7 @@ int main(int argc, char **argv)
 {
   const char *folder = NULL;
   const char *mount_path = NULL;
+  int mtp_only = 0;
   int machine_output = 0;
 
   for (int i = 1; i < argc; i++) {
@@ -210,7 +207,13 @@ int main(int argc, char **argv)
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-m") == 0 || strcmp(argv[i], "--machine-output") == 0) {
       machine_output = 1;
-    } else if (strcmp(argv[i], "--mount") == 0 && i + 1 < argc) {
+    } else if (strcmp(argv[i], "--mtp") == 0) {
+      mtp_only = 1;
+    } else if (strcmp(argv[i], "--mount") == 0) {
+      if (i + 1 >= argc) {
+        emit_error(machine_output, 4, "Missing value for --mount.");
+        return 4;
+      }
       mount_path = argv[++i];
     } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
       printf("kindlels %s\n", KINDLEFILL_VERSION);
@@ -219,16 +222,27 @@ int main(int argc, char **argv)
       print_usage(argv[0]);
       return 0;
     } else if (argv[i][0] == '-') {
-      fprintf(stderr, "Unknown option: %s\n", argv[i]);
-      print_usage(argv[0]);
+      char msg[160];
+      snprintf(msg, sizeof(msg), "Unknown option: %.100s (see --help).", argv[i]);
+      emit_error(machine_output, 4, msg);
+      return 4;
+    } else if (folder != NULL) {
+      emit_error(machine_output, 4, "Only one folder can be listed at a time.");
       return 4;
     } else {
       folder = argv[i];
     }
   }
 
+  if (mount_path != NULL && mtp_only) {
+    emit_error(machine_output, 4, "--mount and --mtp cannot be used together.");
+    return 4;
+  }
+
   signal(SIGINT, handle_signal);
   signal(SIGTERM, handle_signal);
+  /* If the GUI goes away, writes to stdout must not kill us. */
+  signal(SIGPIPE, SIG_IGN);
 
   if (mount_path != NULL) {
     if (!kf_validate_kindle_mount(mount_path, 1)) {
@@ -256,7 +270,7 @@ int main(int argc, char **argv)
     if (LIBMTP_Detect_Raw_Devices(&raw, &nraw) == 0 && nraw > 0) {
       break;
     }
-    if (kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
+    if (!mtp_only && kf_find_kindle_mount(auto_mount, sizeof(auto_mount))) {
       found_ums = 1;
       break;
     }
@@ -271,6 +285,7 @@ int main(int argc, char **argv)
       printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
       fflush(stdout);
     }
+    fprintf(stderr, "Cancelled by user before a Kindle was found.\n");
     return 130;
   }
 
@@ -281,7 +296,8 @@ int main(int argc, char **argv)
 
   if (nraw == 0) {
     emit_error(machine_output, 1,
-               "No Kindle found (neither MTP nor mounted USB Mass Storage volume). Unplug and replug the Kindle, then try again.");
+               mtp_only ? "No MTP Kindle found. Unlock the Kindle, check that it shows its USB screen, then unplug and replug it."
+                        : "No Kindle found (neither MTP nor a mounted Kindle volume). Unlock the Kindle, check that it shows its USB screen, then unplug and replug it.");
     return 1;
   }
 
@@ -291,12 +307,12 @@ int main(int argc, char **argv)
 
   if (device == NULL) {
     emit_error(machine_output, 2,
-               "Could not open MTP device (is OpenMTP or Android File Transfer running?).");
+               "Could not open MTP device. Make sure OpenMTP, Android File Transfer, MacDroid, or Image Capture are closed.");
     return 2;
   }
 
   if (device->storage == NULL) {
-    emit_error(machine_output, 3, "No storage info returned by device.");
+    emit_error(machine_output, 3, "No storage info returned by device (is the Kindle unlocked?).");
     LIBMTP_Release_Device(device);
     return 3;
   }
@@ -342,20 +358,21 @@ int main(int argc, char **argv)
   uint64_t filler_bytes = 0;
 
   for (LIBMTP_devicestorage_t *s = device->storage; s != NULL && !g_cancelled; s = s->next) {
-    LIBMTP_file_t *fl = LIBMTP_Get_Files_And_Folders(device, s->id, parent);
-    for (LIBMTP_file_t *f = fl; f != NULL; f = f->next) {
+    LIBMTP_file_t *fl = (parent == 0) ? kf_mtp_list_root(device, s->id)
+                                      : LIBMTP_Get_Files_And_Folders(device, s->id, parent);
+    for (LIBMTP_file_t *f = fl; f != NULL && !g_cancelled; f = f->next) {
       if (f->filename == NULL) continue;
       total_count++;
       const char *kind = "other";
-      if (kf_is_filler_file(f->filename)) {
+      if (f->filetype == LIBMTP_FILETYPE_FOLDER) {
+        kind = "folder";
+      } else if (kf_is_filler_file(f->filename)) {
         kind = "filler";
         filler_count++;
         filler_bytes += f->filesize;
       } else if (kf_is_update_artifact(f->filename)) {
         kind = "update";
         update_count++;
-      } else if (f->filetype == LIBMTP_FILETYPE_FOLDER || f->filesize == 0) {
-        kind = "folder";
       }
 
       if (machine_output) {
@@ -368,7 +385,17 @@ int main(int argc, char **argv)
         printf("%10llu  %s\n", (unsigned long long)f->filesize, f->filename);
       }
     }
-    free_file_list(fl);
+    kf_mtp_free_list(fl);
+  }
+
+  if (g_cancelled) {
+    LIBMTP_Release_Device(device);
+    if (machine_output) {
+      printf("EVENT:CANCELLED\ttemp_cleaned=1\n");
+      fflush(stdout);
+    }
+    fprintf(stderr, "Cancelled by user.\n");
+    return 130;
   }
 
   if (machine_output) {
