@@ -21,6 +21,15 @@ Kindles from the **11th generation onward** (including the **Kindle Colorsoft**)
 
 **KindleFill** solves this by performing each operation (**Fill**, **Clean Up**, **Preview**, or **Inspect**) inside **one continuous MTP session**, using sparse temporary files on macOS so no local disk space is wasted.
 
+## Under the hood
+
+- **One C helper process per action.** `libmtp` transfers block on USB I/O. Running them in `kindlefill`, `kindleclean`, or `kindlels` keeps the SwiftUI app responsive, and **Stop** sends `SIGTERM` so the helper aborts the transfer and deletes its temporary file.
+- **USB detection without touching MTP.** The app polls the macOS IORegistry for Amazon's vendor ID (`0x1949`) and the kernel `IORegistryEntryID`. It never opens an MTP session, so the Kindle's single usable session stays free, and a fresh unplug and replug is detected reliably.
+- **Sparse files instead of real data.** Each 512 MB chunk is a sparse file created with `O_CREAT | O_EXCL` and `ftruncate()`. It uses almost no space on the Mac while `libmtp` streams the full size to the Kindle.
+- **A small, tested protocol.** The helpers report progress as tab-separated `EVENT:` lines (`--machine-output`). Unit tests cover the shared C logic and the Swift event parser, and CI builds and tests every push to `main` and every pull request on macOS.
+
+More detail: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## Features
 
 - **Native macOS SwiftUI GUI (`KindleFill.app`)** — lightweight, zero third-party GUI frameworks, native light/dark mode.
