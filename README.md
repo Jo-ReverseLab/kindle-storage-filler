@@ -38,7 +38,7 @@ Other models probably work if they use one of the two modes. Reports from other 
 
 - **One C helper process per action.** `libmtp` transfers block on USB I/O. Running them in `kindlefill`, `kindleclean`, or `kindlels` keeps the SwiftUI app responsive, and **Stop** sends `SIGTERM` so the helper aborts the transfer and deletes its unfinished file.
 - **USB detection without touching MTP.** The app polls the macOS IORegistry for Amazon's vendor ID (`0x1949`) and the kernel `IORegistryEntryID`. A USB Mass Storage interface (`bInterfaceClass == 8`) tells it the two modes apart. It never opens an MTP session, so the Kindle's single usable session stays free, and a fresh unplug and replug is detected reliably.
-- **A safety check before every write.** In USB Mass Storage mode, the helpers only touch a path that is a separate filesystem and contains folders named exactly `documents` and `system`. They refuse `/`, `/System`, and any ordinary folder on the Mac, and automatic detection only considers FAT/exFAT volumes. In MTP mode, the app passes `--mtp`, so a helper never falls back to some mounted disk. Over MTP, only files directly in the Kindle root are counted or deleted, never files in subfolders.
+- **A safety check before every write.** In USB Mass Storage mode, the helpers only touch a path that is a separate filesystem and is formatted as FAT/exFAT, and contains `documents/` and `system/` folders. They refuse `/`, `/System`, and any disk or folder of the Mac. Automatic detection also requires the Kindle marker in `system/version.txt`. In MTP mode, the app passes `--mtp`, so a helper never falls back to some mounted disk. Over MTP, only files directly in the Kindle root are counted or deleted, never files in subfolders.
 - **Sparse files for MTP, synced writes for USB drives.** Over MTP, each 512 MB chunk is a sparse temp file created with `O_CREAT | O_EXCL` and `ftruncate()`. It uses almost no space on the Mac while `libmtp` streams the full size to the Kindle. On a mounted Kindle, the helper writes zeros in 1 MiB blocks past the page cache and syncs every 16 MiB, so the progress bar shows data that really reached the Kindle and **Stop** removes the unfinished file within about a second.
 - **No half-written files on quit.** Quitting during an operation asks first and stops the helper cleanly before the app exits. Closing the window keeps the operation running.
 - **A small, tested protocol.** The helpers report progress as tab-separated `EVENT:` lines (`--machine-output`). Unit tests cover the shared C logic, the USB Mass Storage safety checks, and the Swift event parser, and CI builds and tests every push to `main` and every pull request on macOS.
@@ -111,7 +111,7 @@ In detail:
 
 ## CLI Usage
 
-All three C tools are built into `build/` when you run `make cli` or `make app`. Without `--mount` or `--mtp`, each tool looks for an MTP Kindle and for a mounted Kindle volume (FAT/exFAT with `documents/` and `system/`) and uses whichever it finds.
+All three C tools are built into `build/` when you run `make cli` or `make app`. Without `--mount` or `--mtp`, each tool looks for an MTP Kindle and for a mounted Kindle volume (FAT/exFAT with `documents/`, `system/` and a `system/version.txt` that starts with "Kindle") and uses whichever it finds.
 
 | Tool | Example | Description |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ pre-commit install
 | `1` | No Kindle found | Unlock the Kindle and check that it shows its USB screen. Use a data cable. For MTP Kindles, unplug and replug USB and wait for the green **Ready** badge (never run `mtp-detect` first). |
 | `2` | Device busy / cannot open | Quit OpenMTP, Android File Transfer, MacDroid, or Image Capture, then replug and retry. |
 | `3` | No storage info | Unlock the Kindle and check that it shows its USB screen, then replug. |
-| `4` | Invalid option or mount path | Check `--target-mb` / `--chunk-mb`. `--mount` must point to the Kindle volume itself (with `documents/` and `system/`), for example `/Volumes/Kindle`. |
+| `4` | Invalid option or mount path | Check `--target-mb` / `--chunk-mb`. `--mount` must point to the Kindle volume itself (FAT/exFAT with `documents/` and `system/`), for example `/Volumes/Kindle`. |
 | `5` | Transfer interrupted, or files could not be deleted | MTP Kindles: unplug and replug USB and wait for **Ready**. USB Mass Storage Kindles: check that the volume is still mounted. Then run the action again — a fill resumes its numbering automatically. |
 
 Every session is also logged to `~/Library/Logs/KindleFill/kindlefill.log`. On MTP Kindles, the log names the device as the Kindle reports it over USB, which can include its serial number. Check the log before you share it.

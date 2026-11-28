@@ -189,24 +189,25 @@ static void test_ums_validation_and_label(void)
   assert(mkdir(mock_root, 0700) == 0);
   assert(kf_validate_kindle_mount(mock_root, 0) == 0);
 
-  /* Folder names must match exactly: "Documents"/"System" (e.g. on a Mac disk) are rejected
-   * even on case-insensitive filesystems. */
-  char docs_upper[300], sys_upper[300];
-  snprintf(docs_upper, sizeof(docs_upper), "%s/Documents", mock_root);
+  /* Kindles report "system" or "System": folder names match case-insensitively
+   * (on the case-insensitive APFS of /tmp the lowercase lookup finds "System"). */
+  char sys_upper[300];
   snprintf(sys_upper, sizeof(sys_upper), "%s/System", mock_root);
-  assert(mkdir(docs_upper, 0700) == 0);
+  assert(mkdir(docs_dir, 0700) == 0);
   assert(mkdir(sys_upper, 0700) == 0);
-  assert(kf_validate_kindle_mount(mock_root, 0) == 0);
-  assert(rmdir(docs_upper) == 0);
+  assert(kf_validate_kindle_mount(mock_root, 0) == 1);
   assert(rmdir(sys_upper) == 0);
+  assert(rmdir(docs_dir) == 0);
 
   assert(mkdir(docs_dir, 0700) == 0);
   assert(kf_validate_kindle_mount(mock_root, 0) == 0);
   assert(mkdir(sys_dir, 0700) == 0);
 
-  /* Valid Kindle layout, but same filesystem as / must still fail require_separate_fs=1 */
+  /* Valid Kindle layout, but same filesystem as / (and not FAT) must fail require_kindle_volume=1 */
   assert(kf_validate_kindle_mount(mock_root, 0) == 1);
   assert(kf_validate_kindle_mount(mock_root, 1) == 0);
+
+  assert(kf_ums_has_kindle_marker(mock_root) == 0);
 
   /* Label without version.txt */
   char label[256];
@@ -221,6 +222,7 @@ static void test_ums_validation_and_label(void)
 
   kf_ums_read_device_label(mock_root, label, sizeof(label));
   assert(strcmp(label, "Kindle 5.19.2 (467076 040) (USB Mass Storage)") == 0);
+  assert(kf_ums_has_kindle_marker(mock_root) == 1);
 
   /* Storage info must report non-zero capacity */
   uint64_t free_b = 0, total_b = 0;

@@ -36,7 +36,7 @@ Kindle devices connect to macOS using one of two USB protocols, depending on the
    - `PassiveUSBScanner` inspects child IORegistry nodes (`bInterfaceClass == 8` and `IOMedia` `BSD Name`) and resolves the mounted `/Volumes/` path via `getfsstat()`, reading optional firmware info from `system/version.txt`.
    - The GUI passes `--mount /Volumes/Kindle` directly to the C helpers (`kindle_ums.h`), which validate that the target is a separate filesystem containing `documents/` and `system/` before performing any read, write, or delete.
    - Because FAT volumes do not support sparse files, `kf_ums_write_filler_file()` writes 1 MiB zero buffers past the page cache (`F_NOCACHE`) and syncs every 16 MiB, so progress follows the data that really reached the Kindle and cancellation is quick. No unplug/replug is needed between actions.
-   - In MTP mode the GUI passes `--mtp`, so the helpers never fall back to a mounted volume. Automatic volume detection (CLI without `--mount` or `--mtp`) only considers FAT/exFAT volumes under `/Volumes/` that pass the same check.
+   - In MTP mode the GUI passes `--mtp`, so the helpers never fall back to a mounted volume. Automatic volume detection (CLI without `--mount` or `--mtp`) only considers FAT/exFAT volumes under `/Volumes/` that pass the same check and whose `system/version.txt` starts with "Kindle".
 
 ## Step-by-Step Fill Flow over MTP (`mtp-core/kindlefill.c`)
 
@@ -57,7 +57,7 @@ Kindle devices connect to macOS using one of two USB protocols, depending on the
 
 ## Fill Flow over USB Mass Storage (`run_ums_fill()` in `mtp-core/kindlefill.c`)
 
-1. **Validate the mount:** `kf_validate_kindle_mount()` accepts only an absolute path that is not `/` or `/System`, lies on a different filesystem than `/`, and contains folders named exactly `documents` and `system` (compared with `readdir()`, because APFS and FAT are case-insensitive). The GUI passes the mounted path with `--mount`; the CLI finds it with `getfsstat()` when `--mount` is omitted, considering only FAT/exFAT volumes.
+1. **Validate the mount:** `kf_validate_kindle_mount()` accepts only an absolute path that is not `/` or `/System`, lies on a different filesystem than `/`, and is formatted as FAT/exFAT, and contains `documents/` and `system/` folders. Names are matched case-insensitively like FAT, because Kindles report `system` or `System` depending on model and firmware. The GUI passes the mounted path with `--mount`; the CLI finds it with `getfsstat()` when `--mount` is omitted, considering only FAT/exFAT volumes whose `system/version.txt` starts with "Kindle".
 2. **Read storage:** Free and total space come from `statvfs()` on the mounted volume.
 3. **Scan the root:** Finds the highest `FILLER_NNN.dat` index and counts leftover `update*.bin` / `.partial` files, as in the MTP flow.
 4. **Compute chunks:** Uses the same `kf_next_chunk_mb()` rules as the MTP flow.

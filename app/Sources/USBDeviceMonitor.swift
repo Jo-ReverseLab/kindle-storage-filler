@@ -137,18 +137,16 @@ enum PassiveUSBScanner {
     return nil
   }
 
-  /// Same rule as kf_validate_kindle_mount() in the C helpers: exact-case
-  /// "documents" and "system" folders (case-insensitive filesystems would also
-  /// accept "Documents" otherwise).
+  /// The volume already belongs to an Amazon USB device (matched by BSD name), so
+  /// this only checks the Kindle layout. Names are case-insensitive like FAT:
+  /// Kindles report "system" or "System" depending on model and firmware.
   private static func isValidKindleRoot(_ mountPath: String) -> Bool {
     let fm = FileManager.default
-    guard let names = try? fm.contentsOfDirectory(atPath: mountPath) else { return false }
-    func hasExactDir(_ name: String) -> Bool {
-      var isDir: ObjCBool = false
-      let path = (mountPath as NSString).appendingPathComponent(name)
-      return names.contains(name) && fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-    }
-    return hasExactDir("documents") && hasExactDir("system")
+    var isDir: ObjCBool = false
+    let docsPath = (mountPath as NSString).appendingPathComponent("documents")
+    let sysPath = (mountPath as NSString).appendingPathComponent("system")
+    return fm.fileExists(atPath: docsPath, isDirectory: &isDir) && isDir.boolValue
+      && fm.fileExists(atPath: sysPath, isDirectory: &isDir) && isDir.boolValue
   }
 
   private static func readFirmwareVersion(atMountPath mountPath: String) -> String? {

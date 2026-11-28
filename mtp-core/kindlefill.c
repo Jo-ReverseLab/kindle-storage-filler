@@ -273,7 +273,7 @@ static void print_usage(const char *prog)
           "  -v, --version       Print version and exit\n"
           "  -h, --help          Show this help message\n\n"
           "Without --mount or --mtp, the tool looks for an MTP Kindle and for a mounted\n"
-          "Kindle volume (FAT/exFAT with documents/ and system/) and uses whichever it finds.\n\n"
+          "Kindle volume (FAT/exFAT with documents/, system/ and system/version.txt) and uses whichever it finds.\n\n"
           "Tip: For MTP Kindles, quit OpenMTP/Android File Transfer, replug fresh, and run:\n"
           "  caffeinate -is %s\n",
           KINDLEFILL_VERSION, prog,
@@ -351,7 +351,7 @@ int main(int argc, char **argv)
   if (mount_path != NULL) {
     if (!kf_validate_kindle_mount(mount_path, 1)) {
       emit_error(machine_output, 4,
-                 "Invalid --mount path (must be a mounted Kindle volume containing documents/ and system/).");
+                 "Invalid --mount path (must be a mounted FAT/exFAT Kindle volume containing documents/ and system/).");
       return 4;
     }
     return run_ums_fill(mount_path, target_free_mb, chunk_mb, machine_output);

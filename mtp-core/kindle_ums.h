@@ -38,11 +38,15 @@ static inline int kf_is_dir(const char *path)
   return S_ISDIR(st.st_mode) ? 1 : 0;
 }
 
-/* Returns 1 if dir contains a subdirectory named exactly `name` (case-sensitive).
- * stat() alone is not enough: APFS, HFS+ and FAT are case-insensitive, so
- * "Documents" would also match "documents".
+/* Returns 1 if path lives on a FAT or exFAT volume, the formats Kindles use in
+ * USB Mass Storage mode. APFS/HFS+ disks of the Mac never qualify.
  */
-static inline int kf_has_exact_subdir(const char *dir, const char *name);
+static inline int kf_is_fat_volume(const char *path)
+{
+  struct statfs sfs;
+  if (path == NULL || statfs(path, &sfs) != 0) return 0;
+  return (strcmp(sfs.f_fstypename, "msdos") == 0 || strcmp(sfs.f_fstypename, "exfat") == 0) ? 1 : 0;
+}
 
 static inline int kf_join_path(const char *dir, const char *name, char *out, size_t out_size)
 {
@@ -57,10 +61,14 @@ static inline int kf_join_path(const char *dir, const char *name, char *out, siz
 }
 
 /* Validates that path is a genuine Kindle storage root and never the host root
- * filesystem. Requires both <path>/documents and <path>/system directories.
- * When require_separate_fs != 0, also requires st_dev != root filesystem st_dev.
+ * filesystem. Requires <path>/documents and <path>/system directories. Folder
+ * names are matched case-insensitively (as FAT does): Kindles report "system"
+ * or "System" depending on model and firmware.
+ * When require_kindle_volume != 0, the path must also be a separate filesystem
+ * (st_dev differs from /) formatted as FAT or exFAT. Unit tests pass 0 to check
+ * the folder rules on a temporary directory.
  */
-static inline int kf_validate_kindle_mount(const char *path, int require_separate_fs)
+static inline int kf_validate_kindle_mount(const char *path, int require_kindle_volume)
 {
   if (path == NULL || path[0] != '/') return 0;
   if (strcmp(path, "/") == 0) return 0;
@@ -69,40 +77,40 @@ static inline int kf_validate_kindle_mount(const char *path, int require_separat
   struct stat st;
   if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
 
-  if (require_separate_fs) {
+  if (require_kindle_volume) {
     struct stat root_st;
     if (stat("/", &root_st) != 0) return 0;
     if (st.st_dev == root_st.st_dev) return 0;
+    if (!kf_is_fat_volume(path)) return 0;
   }
 
-  if (!kf_has_exact_subdir(path, "documents")) return 0;
-  if (!kf_has_exact_subdir(path, "system")) return 0;
+  char sub[PATH_MAX];
+  if (kf_join_path(path, "documents", sub, sizeof(sub)) != 0 || !kf_is_dir(sub)) return 0;
+  if (kf_join_path(path, "system", sub, sizeof(sub)) != 0 || !kf_is_dir(sub)) return 0;
 
   return 1;
 }
 
-static inline int kf_has_exact_subdir(const char *dir, const char *name)
+/* Returns 1 if <mount>/system/version.txt starts with "Kindle", the marker that
+ * Kindle firmware writes. Used by automatic detection so an ordinary FAT USB
+ * stick with "documents" and "system" folders is never picked.
+ */
+static inline int kf_ums_has_kindle_marker(const char *mount_path)
 {
-  if (dir == NULL || name == NULL) return 0;
-  DIR *dp = opendir(dir);
-  if (dp == NULL) return 0;
-  int found = 0;
-  struct dirent *de = NULL;
-  while ((de = readdir(dp)) != NULL) {
-    if (strcmp(de->d_name, name) == 0) {
-      char sub[PATH_MAX];
-      found = (kf_join_path(dir, name, sub, sizeof(sub)) == 0 && kf_is_dir(sub)) ? 1 : 0;
-      break;
-    }
-  }
-  closedir(dp);
-  return found;
+  char vpath[PATH_MAX];
+  if (kf_join_path(mount_path, "system/version.txt", vpath, sizeof(vpath)) != 0) return 0;
+  FILE *fp = fopen(vpath, "r");
+  if (fp == NULL) return 0;
+  char head[8] = {0};
+  size_t n = fread(head, 1, 6, fp);
+  fclose(fp);
+  return (n == 6 && strncmp(head, "Kindle", 6) == 0) ? 1 : 0;
 }
 
 /* Auto-discovers a mounted Kindle USB Mass Storage volume under /Volumes/.
- * Only FAT/exFAT volumes (the format Kindles use) that pass
- * kf_validate_kindle_mount() are accepted, so an APFS or HFS+ disk of the Mac
- * that happens to contain "documents" and "system" folders is never chosen.
+ * Accepts only FAT/exFAT volumes that pass kf_validate_kindle_mount() and carry
+ * the Kindle firmware marker in system/version.txt. A Kindle without that file
+ * can still be used explicitly with --mount.
  * Returns 1 if found (writing the mount path into out_path), 0 otherwise.
  */
 static inline int kf_find_kindle_mount(char *out_path, size_t out_size)
@@ -130,7 +138,7 @@ static inline int kf_find_kindle_mount(char *out_path, size_t out_size)
     int is_fat = (strcmp(mounts[i].f_fstypename, "msdos") == 0 ||
                   strcmp(mounts[i].f_fstypename, "exfat") == 0);
     if (!is_fat) continue;
-    if (kf_validate_kindle_mount(mnt, 1)) {
+    if (kf_validate_kindle_mount(mnt, 1) && kf_ums_has_kindle_marker(mnt)) {
       size_t len = strlen(mnt);
       if (len + 1 <= out_size) {
         memcpy(out_path, mnt, len + 1);
