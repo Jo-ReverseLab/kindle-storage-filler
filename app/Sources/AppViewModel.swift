@@ -493,7 +493,7 @@ final class AppViewModel: ObservableObject {
     case .device(let model):
       mtpModelName = model
       lastActiveModelName = model
-      appendLog(.info, "Connected MTP device: \(model)")
+      appendLog(.info, "Connected device: \(model)")
 
     case .storage(let phase, let id, let freeMB, let maxMB):
       storage = StorageSnapshot(id: id, freeMB: freeMB, maxMB: maxMB)

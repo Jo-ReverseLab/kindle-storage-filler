@@ -7,7 +7,7 @@ Native macOS GUI app and CLI tools to fill Kindle storage down to ~80 MB free be
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
 <p align="center">
-  <img src="docs/images/fill-in-progress.png" alt="KindleFill filling a Kindle Colorsoft: writing FILLER_003.dat at 20.1 MB/s with live progress and Activity Log" width="680">
+  <img src="docs/images/fill-in-progress.png" alt="KindleFill filling a Kindle Paperwhite over USB Mass Storage: writing FILLER_003.dat at 14.0 MB/s with live progress, storage bar and Activity Log" width="680">
 </p>
 
 > **Warning:** Modifying your Kindle or jailbreaking it goes against Amazon's terms of use and carries a small risk of bricking your device. This software is provided as-is without warranty (see [LICENSE](LICENSE)). Always check current instructions on [kindlemodding.org](https://kindlemodding.org/jailbreaking/prevent-auto-update/).
@@ -29,10 +29,10 @@ Depending on the model, a Kindle connects to a Mac in one of two ways:
 | Kindle | Firmware | USB mode | Tested |
 | --- | --- | --- | --- |
 | Kindle Colorsoft (16 GB) | not readable over MTP | MTP | Complete fill to 84 MB free ([measured run below](#real-world-run-kindle-colorsoft-16-gb-2026-11-27)), passive detection, Inspect |
-| Kindle Paperwhite 11th gen (16 GB) | 5.19.2 | USB Mass Storage | Passive detection with firmware readout, Inspect, short fill (64 MB and 16 MB chunks) with Stop, Preview, Clean Up |
+| Kindle Paperwhite 11th gen (16 GB) | 5.19.2 | USB Mass Storage | Complete fill to 85 MB free ([measured run below](#real-world-run-kindle-paperwhite-11th-gen-16-gb-2026-11-28)), passive detection with firmware readout, Inspect, Stop during a fill, Preview, Clean Up |
 | Kindle 11th gen, 2022 (16 GB) | 5.19.2.0.1 | USB Mass Storage | Detection when plugged in while the app runs, Inspect, short fill (64 MB) with Stop, Preview, Clean Up |
 
-A complete fill down to the target has so far only been run on the Colorsoft. Other models probably work if they use one of the two modes. Reports from other models are welcome.
+Other models probably work if they use one of the two modes. Reports from other models are welcome.
 
 ## Under the hood
 
@@ -52,10 +52,10 @@ More detail: [docs/how-it-works.md](docs/how-it-works.md).
 - **Persistent activity log** — the live Activity Log in the app is also written with timestamps to `~/Library/Logs/KindleFill/kindlefill.log` (opened with the **Log File** button).
 - **Completion pop-up & Dock bounce** — alerts you with a summary dialog and Dock notification when Fill, Clean Up, Preview, or Inspect finishes.
 - **Conflicting app detection** — for MTP Kindles, warns if OpenMTP, Android File Transfer, MacDroid, or Send to Kindle is running and lets you quit them with one click.
-- **Built-in sleep prevention** — uses macOS `IOPMAssertion` (equivalent to `caffeinate -is`) so your Mac stays awake during a ~10-minute fill.
+- **Built-in sleep prevention** — uses macOS `IOPMAssertion` (equivalent to `caffeinate -is`) so your Mac stays awake during a fill (about 10 to 20 minutes on a 16 GB Kindle).
 - **Resumable filling** — scans existing `FILLER_NNN.dat` files in the Kindle root and continues numbering automatically if USB drops mid-transfer.
 - **Configurable free-space target** — presets for `60 MB`, `80 MB (Recommended)`, and `90 MB` (KindleModding recommends 50–90 MB free), plus custom target and chunk sizes (`256 / 512 / 1024 MB`).
-- **Safe post-jailbreak cleanup** — preview (dry run) or delete all `FILLER_*.dat` files and leftover `update*.bin` / `.partial` files.
+- **Safe post-jailbreak cleanup** — preview (dry run) or delete all `FILLER_*.dat` files and downloaded, not yet installed update packages (`update*.bin` / `.partial`). The installed firmware is never changed or downgraded.
 - **Standalone CLI tools** — `kindlefill`, `kindleclean`, and `kindlels` also work directly from Terminal.
 
 ## Requirements
@@ -106,7 +106,7 @@ In detail:
 2. Plug your Kindle in via USB, unlock it, and check that it shows its USB screen. Wait for the green **Ready** badge in KindleFill.
 3. Click **Fill Kindle Storage** (default `80 MB` target, `512 MB` chunks). A pop-up notifies you when finished.
 4. Eject the Kindle in Finder (USB Mass Storage only), unplug it, and **keep the `FILLER_*.dat` files** on the device until your jailbreak and OTA blocker are active.
-5. Afterward, plug the Kindle in again and use **Clean Up → Delete Filler & Updates** (or `./build/kindleclean`) to remove all filler and leftover update files.
+5. Afterward, plug the Kindle in again and use **Clean Up → Delete Filler & Update Downloads** (or `./build/kindleclean`) to remove all filler files and downloaded update packages. This never changes or downgrades the installed firmware.
 
 ## CLI Usage
 
@@ -144,8 +144,21 @@ Measured with KindleFill 0.1.0 on a nearly empty Kindle Colorsoft (16 GB model, 
 | Throughput | ~20 MB/s (about 27 s per 512 MB file) |
 | Free after | **84 MB** (target 80 MB) |
 
+### Real-World Run (Kindle Paperwhite 11th gen 16 GB, 2026-11-28)
+
+Measured over USB Mass Storage on a nearly empty Kindle Paperwhite 11th gen (firmware 5.19.2, 13,830 MB volume):
+
+| | |
+| --- | --- |
+| Free before | 13,468 MB |
+| Written | 13,384 MB in 27 filler files (26 × 512 MB + 72 MB) |
+| Duration | ~16 minutes (11:52 to 12:09) |
+| Throughput | ~14 MB/s |
+| Free after | **85 MB** (target 80 MB) |
+| Clean Up | deleted all 27 files, 13,469 MB free again, without replugging |
+
 <p align="center">
-  <img src="docs/images/fill-finished.png" alt="KindleFill after the run: 84 MB free of 11.25 GB, 10824 MB written in 22 files" width="560">
+  <img src="docs/images/fill-finished.png" alt="KindleFill after filling a Kindle Paperwhite: 85 MB free remaining, 13384 MB written in 27 files" width="560">
 </p>
 
 ## Development & Testing

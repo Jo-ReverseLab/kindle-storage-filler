@@ -20,7 +20,7 @@ enum WorkerAction: Equatable {
   var displayTitle: String {
     switch self {
     case .fill: return "Filling Kindle Storage"
-    case .clean(let dryRun): return dryRun ? "Previewing Cleanup" : "Cleaning Filler & Update Files"
+    case .clean(let dryRun): return dryRun ? "Previewing Cleanup" : "Cleaning Filler & Update Downloads"
     case .inspect: return "Inspecting Kindle Storage"
     }
   }

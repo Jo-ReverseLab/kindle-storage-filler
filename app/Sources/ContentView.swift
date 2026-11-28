@@ -42,7 +42,7 @@ struct ContentView: View {
     }
     .padding(18)
     .frame(minWidth: 640, idealWidth: 740, maxWidth: .infinity, minHeight: 620, idealHeight: 760, maxHeight: .infinity)
-    .alert("Delete Filler & Update Files?", isPresented: $vm.showDeleteConfirmation) {
+    .alert("Delete Filler & Downloaded Updates?", isPresented: $vm.showDeleteConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Delete Files", role: .destructive) {
         vm.startClean(dryRun: false)
@@ -50,8 +50,8 @@ struct ContentView: View {
     } message: {
       Text(
         vm.activeTransportIsUMS
-          ? "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your mounted Kindle volume. Only run this after your jailbreak OTA blocker is active."
-          : "This removes all FILLER_*.dat files and leftover update*.bin/.partial files from your Kindle in a single MTP session. Only run this after your jailbreak OTA blocker is active."
+          ? "This removes all FILLER_*.dat files and downloaded, not yet installed update packages (update*.bin/.partial) from your mounted Kindle volume. The installed firmware is not changed or downgraded. Only run this after your jailbreak OTA blocker is active."
+          : "This removes all FILLER_*.dat files and downloaded, not yet installed update packages (update*.bin/.partial) from your Kindle in a single MTP session. The installed firmware is not changed or downgraded. Only run this after your jailbreak OTA blocker is active."
       )
     }
     .alert(item: $vm.completionPopup) { popup in
@@ -528,8 +528,8 @@ struct ContentView: View {
     VStack(alignment: .leading, spacing: 12) {
       Text(
         vm.activeTransportIsUMS
-          ? "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from your mounted Kindle root. Run this after your jailbreak and OTA blocker are active."
-          : "Removes all FILLER_*.dat files and any leftover update*.bin / .partial files from the Kindle root in a single MTP session. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
+          ? "Removes all FILLER_*.dat files and any downloaded, not yet installed update packages (update*.bin / .partial) from your mounted Kindle root. It does not change or downgrade the installed firmware. Run this after your jailbreak and OTA blocker are active."
+          : "Removes all FILLER_*.dat files and any downloaded, not yet installed update packages (update*.bin / .partial) from the Kindle root in a single MTP session. It does not change or downgrade the installed firmware. Run this after your jailbreak and OTA blocker are active. Remember to replug USB after Preview before deleting."
       )
       .font(.caption)
       .foregroundStyle(.secondary)
@@ -559,7 +559,7 @@ struct ContentView: View {
           Button(role: .destructive) {
             vm.showDeleteConfirmation = true
           } label: {
-            Label("Delete Filler & Updates", systemImage: "trash.fill")
+            Label("Delete Filler & Update Downloads", systemImage: "trash.fill")
               .frame(maxWidth: .infinity)
           }
           .controlSize(.large)
