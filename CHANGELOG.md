@@ -33,8 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--mtp` option for all three tools; the app passes it in MTP mode so a helper never falls back to a mounted volume.
 - Quitting during an operation asks for confirmation and stops the helper cleanly before the app exits; closing the window keeps the operation running.
 - Log file rotation (`kindlefill.log.1` after 1 MB) and `make lint` in CI.
+- The storage bar is cleared when a different Kindle is connected, so it never shows the previous device's numbers.
 
 ### Security
+- Device serial numbers that some Kindles (e.g. the Colorsoft) put into their USB device name are removed before the name is shown in the app or written to the log.
 - Release builds only look for the bundled helper tools inside the app bundle and next to the executable, never in the current working directory.
 - USB Mass Storage targets must be a separate FAT/exFAT volume with `documents/` and `system/`; automatic detection also requires the Kindle marker in `system/version.txt`, so a disk of the Mac or an ordinary USB stick is never filled or cleaned by mistake.
 - Over MTP, only files directly in the Kindle root are counted or deleted (root listing via `LIBMTP_FILES_AND_FOLDERS_ROOT`), and cleanup only matches the exact `FILLER_NNN.dat` names written by KindleFill.

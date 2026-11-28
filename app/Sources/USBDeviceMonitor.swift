@@ -43,10 +43,14 @@ enum PassiveUSBScanner {
       let loc = UInt32(intProperty(service, key: "locationID") ?? 0)
       var entryID: UInt64 = 0
       IORegistryEntryGetRegistryEntryID(service, &entryID)
-      let name =
+      let rawName =
         stringProperty(service, key: "USB Product Name")
         ?? stringProperty(service, key: kUSBProductString)
         ?? "Amazon Kindle"
+      let serial =
+        stringProperty(service, key: "USB Serial Number")
+        ?? stringProperty(service, key: kUSBSerialNumberString)
+      let name = DetectedUSBKindle.removingSerial(from: rawName, serial: serial)
 
       let (transport, firmware) = inspectTransport(for: service)
 

@@ -7,7 +7,7 @@ Native macOS GUI app and CLI tools to fill Kindle storage down to ~80 MB free be
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
 <p align="center">
-  <img src="docs/images/fill-in-progress.png" alt="KindleFill filling a Kindle Paperwhite over USB Mass Storage: writing FILLER_003.dat at 14.0 MB/s with live progress, storage bar and Activity Log" width="680">
+  <img src="docs/images/fill-in-progress.png" alt="KindleFill filling a Kindle Paperwhite over USB Mass Storage: writing FILLER_007.dat at 15.5 MB/s, 3072 of 13384 MB written, with storage bar and Activity Log" width="680">
 </p>
 
 > **Warning:** Modifying your Kindle or jailbreaking it goes against Amazon's terms of use and carries a small risk of bricking your device. This software is provided as-is without warranty (see [LICENSE](LICENSE)). Always check current instructions on [kindlemodding.org](https://kindlemodding.org/jailbreaking/prevent-auto-update/).
@@ -29,7 +29,7 @@ Depending on the model, a Kindle connects to a Mac in one of two ways:
 | Kindle | Firmware | USB mode | Tested |
 | --- | --- | --- | --- |
 | Kindle Colorsoft (16 GB) | not readable over MTP | MTP | Complete fill to 84 MB free ([measured run below](#real-world-run-kindle-colorsoft-16-gb-2026-11-27)), passive detection, Inspect |
-| Kindle Paperwhite 11th gen (16 GB) | 5.19.2 | USB Mass Storage | Complete fill to 85 MB free ([measured run below](#real-world-run-kindle-paperwhite-11th-gen-16-gb-2026-11-28)), passive detection with firmware readout, Inspect, Stop during a fill, Preview, Clean Up |
+| Kindle Paperwhite 11th gen (16 GB) | 5.19.2 | USB Mass Storage | Complete fill to 84 MB free ([measured run below](#real-world-run-kindle-paperwhite-11th-gen-16-gb-2026-11-28)), passive detection with firmware readout, Inspect, Stop during a fill, Preview, Clean Up |
 | Kindle 11th gen, 2022 (16 GB) | 5.19.2.0.1 | USB Mass Storage | Detection when plugged in while the app runs, Inspect, short fill (64 MB) with Stop, Preview, Clean Up |
 
 Other models probably work if they use one of the two modes. Reports from other models are welcome.
@@ -109,6 +109,10 @@ In detail:
 4. Eject the Kindle in Finder (USB Mass Storage only), unplug it, and **keep the `FILLER_*.dat` files** on the device until your jailbreak and OTA blocker are active.
 5. Afterward, plug the Kindle in again and use **Clean Up → Delete Filler & Update Downloads** (or `./build/kindleclean`) to remove all filler files and downloaded update packages. This never changes or downgrades the installed firmware.
 
+<p align="center">
+  <img src="docs/images/cleanup-done.png" alt="KindleFill Clean Up on a Kindle Paperwhite: deleted 27 of 27 filler files, freed 13384 MB, storage back to 13468 MB free" width="560">
+</p>
+
 ## CLI Usage
 
 All three C tools are built into `build/` when you run `make cli` or `make app`. Without `--mount` or `--mtp`, each tool looks for an MTP Kindle and for a mounted Kindle volume (FAT/exFAT with `documents/`, `system/` and a `system/version.txt` that starts with "Kindle") and uses whichever it finds.
@@ -153,13 +157,13 @@ Measured over USB Mass Storage on a nearly empty Kindle Paperwhite 11th gen (fir
 | --- | --- |
 | Free before | 13,468 MB |
 | Written | 13,384 MB in 27 filler files (26 × 512 MB + 72 MB) |
-| Duration | ~16 minutes (11:52 to 12:09) |
-| Throughput | ~14 MB/s |
-| Free after | **85 MB** (target 80 MB) |
-| Clean Up | deleted all 27 files, 13,469 MB free again, without replugging |
+| Duration | ~15 minutes (12:54 to 13:09) |
+| Throughput | ~15 MB/s |
+| Free after | **84 MB** (target 80 MB) |
+| Clean Up | deleted all 27 files, 13,468 MB free again, without replugging |
 
 <p align="center">
-  <img src="docs/images/fill-finished.png" alt="KindleFill after filling a Kindle Paperwhite: 85 MB free remaining, 13384 MB written in 27 files" width="560">
+  <img src="docs/images/fill-finished.png" alt="KindleFill after filling a Kindle Paperwhite: 84 MB free remaining, 13384 MB written in 27 files" width="560">
 </p>
 
 ## Development & Testing
@@ -189,7 +193,7 @@ pre-commit install
 | `4` | Invalid option or mount path | Check `--target-mb` / `--chunk-mb`. `--mount` must point to the Kindle volume itself (FAT/exFAT with `documents/` and `system/`), for example `/Volumes/Kindle`. |
 | `5` | Transfer interrupted, or files could not be deleted | MTP Kindles: unplug and replug USB and wait for **Ready**. USB Mass Storage Kindles: check that the volume is still mounted. Then run the action again — a fill resumes its numbering automatically. |
 
-Every session is also logged to `~/Library/Logs/KindleFill/kindlefill.log`. On MTP Kindles, the log names the device as the Kindle reports it over USB, which can include its serial number. Check the log before you share it.
+Every session is also logged to `~/Library/Logs/KindleFill/kindlefill.log`. Some Kindles (such as the Colorsoft) include their serial number in the USB device name; KindleFill removes it before showing or logging the name, so screenshots and logs can be shared.
 
 ## Contributing
 

@@ -158,6 +158,31 @@ struct DetectedUSBKindle: Equatable {
     self.firmwareVersion = firmwareVersion
   }
 
+  /// Removes a device serial number from a USB product or model name. Some Kindles
+  /// (e.g. the Colorsoft) report "Kindle Colorsoft <serial>" as their USB product
+  /// name; the serial must not appear in the header, the log or screenshots.
+  /// Strips the reported serial if known, and otherwise any word that looks like
+  /// one (12+ characters of A-Z and 0-9 with at least 4 digits).
+  static func removingSerial(from name: String, serial: String? = nil) -> String {
+    var words = name.split(separator: " ").map(String.init)
+    if let serial, !serial.isEmpty {
+      words.removeAll { $0 == serial }
+    }
+    words.removeAll { word in
+      word.count >= 12
+        && word.allSatisfy { ("A"..."Z").contains($0) || ("0"..."9").contains($0) }
+        && word.filter(\.isNumber).count >= 4
+    }
+    let cleaned = words.joined(separator: " ")
+    return cleaned.isEmpty ? "Kindle" : cleaned
+  }
+
+  /// Identifies the same physical model across replugs (the IORegistry entry ID
+  /// changes on every reconnect, so it cannot be used here).
+  var deviceKey: String {
+    "\(vendorID):\(productID):\(productName):\(transport.isUMS)"
+  }
+
   var displayName: String {
     if let fw = firmwareVersion, !fw.isEmpty {
       return fw

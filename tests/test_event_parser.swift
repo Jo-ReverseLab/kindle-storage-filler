@@ -144,6 +144,19 @@ struct EventParserTests {
     )
     expect(umsFallback.displayName == "Kindle (USB Mass Storage)", "ums display fallback")
 
+    // Serial numbers never reach the UI or log (fake serials, not from a real device)
+    expect(
+      DetectedUSBKindle.removingSerial(from: "Kindle Colorsoft AB12CD34EF567890", serial: "AB12CD34EF567890")
+        == "Kindle Colorsoft", "strip reported serial")
+    expect(
+      DetectedUSBKindle.removingSerial(from: "Kindle Colorsoft ZX98YW76VU543210") == "Kindle Colorsoft",
+      "strip serial-like word without reported serial")
+    expect(
+      DetectedUSBKindle.removingSerial(from: "Kindle 5.19.2 (467076 040)") == "Kindle 5.19.2 (467076 040)",
+      "firmware label unchanged")
+    expect(DetectedUSBKindle.removingSerial(from: "Internal Storage") == "Internal Storage", "plain name unchanged")
+    expect(DetectedUSBKindle.removingSerial(from: "AB12CD34EF567890") == "Kindle", "serial-only name falls back")
+
     print("All Swift WorkerEventParser unit tests passed.")
   }
 }

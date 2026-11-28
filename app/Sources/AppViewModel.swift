@@ -74,6 +74,10 @@ final class AppViewModel: ObservableObject {
   private var userRequestedCancel: Bool = false
   private var pollTickCount: Int = 0
   private var onRunFinished: (() -> Void)?
+  /// Device the current `storage` snapshot belongs to, so a different Kindle
+  /// never shows the previous device's numbers.
+  private var storageOwnerKey: String?
+  private var activeDeviceKey: String?
 
   /// Log file is rotated to kindlefill.log.1 once it grows beyond this size.
   private static let maxLogFileBytes: UInt64 = 1_000_000
@@ -197,6 +201,11 @@ final class AppViewModel: ObservableObject {
     guard !isRunning else { return }
 
     let found = PassiveUSBScanner.findConnectedKindle()
+
+    if let found, let owner = storageOwnerKey, owner != found.deviceKey {
+      storage = nil
+      storageOwnerKey = nil
+    }
 
     switch connectionState {
     case .disconnected:
@@ -445,6 +454,7 @@ final class AppViewModel: ObservableObject {
 
   private func resetRunState(for action: WorkerAction) {
     if case .ready(let usb) = connectionState {
+      activeDeviceKey = usb.deviceKey
       lastActiveEntryID = usb.registryEntryID
       lastActiveModelName = usb.displayName
       lastActiveTransport = usb.transport
@@ -524,13 +534,15 @@ final class AppViewModel: ObservableObject {
     case .detecting(let attempt, let maxAttempts):
       statusDetail = "Looking for the Kindle (attempt \(attempt)/\(maxAttempts))..."
 
-    case .device(let model):
+    case .device(let reportedModel):
+      let model = DetectedUSBKindle.removingSerial(from: reportedModel)
       mtpModelName = model
       lastActiveModelName = model
       appendLog(.info, "Connected device: \(model)")
 
     case .storage(let phase, let id, let freeMB, let maxMB):
       storage = StorageSnapshot(id: id, freeMB: freeMB, maxMB: maxMB)
+      storageOwnerKey = activeDeviceKey
       if let phase {
         appendLog(
           .info,
