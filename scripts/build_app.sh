@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_app.sh - Builds the standalone macOS KindleFill.app bundle + C helpers (MTP and USB Mass Storage).
+# build_app.sh - Builds the macOS KindleFill.app bundle + C helpers (MTP and USB Mass Storage).
 # Stages and signs in /tmp to avoid iCloud Drive (fileproviderd) xattr detritus
 # when the repository lives inside ~/Documents or ~/Desktop.
 # SPDX-License-Identifier: MIT
