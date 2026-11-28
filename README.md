@@ -7,10 +7,7 @@ Native macOS GUI app and single-session MTP CLI tools to fill modern Kindle stor
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
-    <img src="docs/images/screenshot-light.png" alt="KindleFill main window with Fill Storage, Clean Up and Inspect modes and the Activity Log" width="600">
-  </picture>
+  <img src="docs/images/fill-in-progress.png" alt="KindleFill filling a Kindle Colorsoft: writing FILLER_003.dat at 20.1 MB/s with live progress and Activity Log" width="680">
 </p>
 
 > **Warning:** Modifying your Kindle or jailbreaking it goes against Amazon's terms of use and carries a small risk of bricking your device. This software is provided as-is without warranty (see [LICENSE](LICENSE)). Always check current instructions on [kindlemodding.org](https://kindlemodding.org/jailbreaking/prevent-auto-update/).
@@ -30,7 +27,7 @@ Kindles from the **11th generation onward** (including the **Kindle Colorsoft**)
 - **Passive USB detection & automatic reconnect tracking** — reads the macOS IORegistry (`VID 0x1949`) every 0.5 s **without opening an MTP session**. After any action ends, KindleFill automatically marks the device as **Reconnect Required** and locks action buttons so you cannot accidentally hit `"No MTP device found"` — then automatically switches back to **Ready** the instant you unplug and replug USB.
 - **Completion pop-up & Dock bounce** — alerts you with a summary dialog and Dock notification when Fill, Clean Up, Preview, or Inspect finishes.
 - **Conflicting app detection** — warns if OpenMTP, Android File Transfer, MacDroid, or Send to Kindle is running and lets you quit them with one click.
-- **Built-in sleep prevention** — uses macOS `IOPMAssertion` (equivalent to `caffeinate -is`) so your Mac stays awake during a ~15-minute fill.
+- **Built-in sleep prevention** — uses macOS `IOPMAssertion` (equivalent to `caffeinate -is`) so your Mac stays awake during a ~10-minute fill.
 - **Resumable single-session filling** — scans existing `FILLER_NNN.dat` files in the Kindle root and continues numbering automatically if USB drops mid-transfer.
 - **Configurable free-space target** — presets for `60 MB`, `80 MB (Recommended)`, and `90 MB` (KindleModding recommends 50–90 MB free), plus custom target and chunk sizes (`256 / 512 / 1024 MB`).
 - **Safe post-jailbreak cleanup** — preview (dry run) or delete all `FILLER_*.dat` files and leftover `update*.bin` / `.partial` files in one session.
@@ -96,11 +93,21 @@ All three C tools are built into `build/` when you run `make cli` or `make app`:
 
 Read the full technical walkthrough in [docs/how-it-works.md](docs/how-it-works.md).
 
-### Real-World Benchmark (Kindle Colorsoft)
+### Real-World Run (Kindle Colorsoft 16 GB, 2026-11-27)
 
-- Full fill duration: **~15 minutes**
-- Throughput: **~20 MB/s** (~1.2 GB/min, ~25–30 seconds per 512 MB chunk)
-- Resulting free space: **84 MB** (22 filler files, cleanly removed in one session afterward)
+Measured with KindleFill 0.1.0 on a nearly empty Kindle Colorsoft (16 GB model, 11,523 MB visible over MTP):
+
+| | |
+| --- | --- |
+| Free before | 10,908 MB |
+| Written | 10,824 MB in 22 filler files (21 × 512 MB + 72 MB) |
+| Duration | ~9 minutes (09:36 to 09:45, single MTP session) |
+| Throughput | ~20 MB/s (about 27 s per 512 MB file) |
+| Free after | **84 MB** (target 80 MB) |
+
+<p align="center">
+  <img src="docs/images/fill-finished.png" alt="KindleFill after the run: 84 MB free of 11.25 GB, 10824 MB written in 22 files" width="560">
+</p>
 
 ## Development & Testing
 

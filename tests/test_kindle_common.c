@@ -66,8 +66,9 @@ static void test_update_matching(void)
 
 static void test_chunk_simulation(void)
 {
-  /* Simulate real Kindle Colorsoft fill: 11200 MB free -> target 80 MB -> 22 chunks -> 84 MB free */
-  long long free_mb = 11200;
+  /* Real Kindle Colorsoft 16 GB run (2026-11-27): 10908 MB free -> target 80 MB ->
+   * 21 x 512 MB + 72 MB = 10824 MB in 22 chunks -> 84 MB free */
+  long long free_mb = 10908;
   long long target_mb = 80;
   long long remaining = free_mb - target_mb;
   long long copied = 0;
@@ -83,7 +84,7 @@ static void test_chunk_simulation(void)
   }
 
   assert(chunks == 22);
-  assert(copied == 11116);
+  assert(copied == 10824);
   assert(free_mb - copied == 84);
 
   /* Already below stop threshold */

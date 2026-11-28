@@ -42,7 +42,7 @@ To prevent accidental `"No MTP device found"` errors:
 5. **Compute Safe Chunks (`kf_next_chunk_mb`):**
    - Stops once `remaining <= 8 MB` (where `remaining = free_mb - target_free_mb`).
    - Otherwise writes `min(chunk_mb, remaining - 4)`.
-   - Example with `11,200 MB` free and `target = 80 MB`: 21 chunks of `512 MB` + 1 final chunk of `364 MB` = `11,116 MB` written -> **`84 MB` free** remaining.
+   - Real run on a Kindle Colorsoft with `10,908 MB` free and `target = 80 MB`: 21 chunks of `512 MB` + 1 final chunk of `72 MB` = `10,824 MB` written -> **`84 MB` free** remaining.
 6. **Create Sparse Temp File (`kf_make_holey_file`):**
    - Opens `/tmp/kindlefill_<pid>_FILLER_NNN.dat` with `O_CREAT | O_EXCL | O_WRONLY` (`0600`) to prevent symlink races.
    - Calls `ftruncate(fd, bytes)` to set the exact file size in a single syscall without allocating real disk blocks on APFS.
