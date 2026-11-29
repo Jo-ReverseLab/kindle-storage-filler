@@ -272,105 +272,114 @@ enum WorkerEventParser {
       }
     }
 
+    // Small typed accessors keep each case simple: one long expression of nested
+    // `??` and initializers is slow to type-check and timed out on CI compilers.
+    func string(_ key: String, _ fallback: String) -> String { fields[key] ?? fallback }
+    func int(_ key: String, _ fallback: Int = 0) -> Int { fields[key].flatMap { Int($0) } ?? fallback }
+    func uint32(_ key: String) -> UInt32 { fields[key].flatMap { UInt32($0) } ?? 0 }
+    func uint64(_ key: String) -> UInt64 { fields[key].flatMap { UInt64($0) } ?? 0 }
+    func flag(_ key: String) -> Bool { fields[key] == "1" }
+    func kind(_ key: String) -> DeviceFileKind { fields[key].flatMap { DeviceFileKind(rawValue: $0) } ?? .other }
+
     switch eventName {
     case "DETECTING":
       return .detecting(
-        attempt: Int(fields["attempt"] ?? "1") ?? 1,
-        maxAttempts: Int(fields["max"] ?? "8") ?? 8
+        attempt: int("attempt", 1),
+        maxAttempts: int("max", 8)
       )
     case "DEVICE":
-      return .device(model: fields["model"] ?? "Kindle")
+      return .device(model: string("model", "Kindle"))
     case "STORAGE":
       return .storage(
         phase: fields["phase"],
-        id: fields["id"] ?? "0x0",
-        freeMB: Int(fields["free_mb"] ?? "0") ?? 0,
-        maxMB: Int(fields["max_mb"] ?? "0") ?? 0
+        id: string("id", "0x0"),
+        freeMB: int("free_mb"),
+        maxMB: int("max_mb")
       )
     case "SCAN_RESULT":
       return .scanResult(
-        existingFillers: Int(fields["existing_fillers"] ?? "0") ?? 0,
-        maxFillerNum: Int(fields["max_filler_num"] ?? "0") ?? 0,
-        updateFiles: Int(fields["update_files"] ?? "0") ?? 0
+        existingFillers: int("existing_fillers"),
+        maxFillerNum: int("max_filler_num"),
+        updateFiles: int("update_files")
       )
     case "PLAN":
       return .plan(
-        targetMB: Int(fields["target_mb"] ?? "80") ?? 80,
-        chunkMB: Int(fields["chunk_mb"] ?? "512") ?? 512,
-        toWriteMB: Int(fields["to_write_mb"] ?? "0") ?? 0
+        targetMB: int("target_mb", 80),
+        chunkMB: int("chunk_mb", 512),
+        toWriteMB: int("to_write_mb")
       )
     case "CHUNK_START":
       return .chunkStart(
-        index: Int(fields["index"] ?? "0") ?? 0,
-        filename: fields["filename"] ?? "",
-        sizeMB: Int(fields["size_mb"] ?? "0") ?? 0
+        index: int("index"),
+        filename: string("filename", ""),
+        sizeMB: int("size_mb")
       )
     case "CHUNK_PROGRESS":
       return .chunkProgress(
-        index: Int(fields["index"] ?? "0") ?? 0,
-        pct: Int(fields["pct"] ?? "0") ?? 0,
-        sentBytes: UInt64(fields["sent_bytes"] ?? "0") ?? 0,
-        totalBytes: UInt64(fields["total_bytes"] ?? "0") ?? 0
+        index: int("index"),
+        pct: int("pct"),
+        sentBytes: uint64("sent_bytes"),
+        totalBytes: uint64("total_bytes")
       )
     case "CHUNK_DONE":
       return .chunkDone(
-        index: Int(fields["index"] ?? "0") ?? 0,
-        filename: fields["filename"] ?? "",
-        itemID: UInt32(fields["item_id"] ?? "0") ?? 0,
-        sizeMB: Int(fields["size_mb"] ?? "0") ?? 0,
-        remainingMB: Int(fields["remaining_mb"] ?? "0") ?? 0,
-        copiedMB: Int(fields["copied_mb"] ?? "0") ?? 0
+        index: int("index"),
+        filename: string("filename", ""),
+        itemID: uint32("item_id"),
+        sizeMB: int("size_mb"),
+        remainingMB: int("remaining_mb"),
+        copiedMB: int("copied_mb")
       )
     case "DONE":
       return .fillDone(
-        finalFreeMB: Int(fields["final_free_mb"] ?? "0") ?? 0,
-        targetMB: Int(fields["target_mb"] ?? "80") ?? 80,
-        copiedMB: Int(fields["copied_mb"] ?? "0") ?? 0,
-        chunksWritten: Int(fields["chunks_written"] ?? "0") ?? 0
+        finalFreeMB: int("final_free_mb"),
+        targetMB: int("target_mb", 80),
+        copiedMB: int("copied_mb"),
+        chunksWritten: int("chunks_written")
       )
     case "FILE_FOUND":
       return .fileFound(
-        filename: fields["filename"] ?? "",
-        itemID: UInt32(fields["item_id"] ?? "0") ?? 0,
-        sizeBytes: UInt64(fields["size_bytes"] ?? "0") ?? 0,
-        kind: DeviceFileKind(rawValue: fields["kind"] ?? "other") ?? .other
+        filename: string("filename", ""),
+        itemID: uint32("item_id"),
+        sizeBytes: uint64("size_bytes"),
+        kind: kind("kind")
       )
     case "FILE_DELETED":
       return .fileDeleted(
-        filename: fields["filename"] ?? "",
-        itemID: UInt32(fields["item_id"] ?? "0") ?? 0,
-        ok: (fields["ok"] ?? "0") == "1",
-        sizeBytes: UInt64(fields["size_bytes"] ?? "0") ?? 0
+        filename: string("filename", ""),
+        itemID: uint32("item_id"),
+        ok: flag("ok"),
+        sizeBytes: uint64("size_bytes")
       )
     case "CLEAN_DONE":
       return .cleanDone(
-        dryRun: (fields["dry_run"] ?? "0") == "1",
-        matched: Int(fields["matched"] ?? "0") ?? 0,
-        deleted: Int(fields["deleted"] ?? "0") ?? 0,
-        failed: Int(fields["failed"] ?? "0") ?? 0,
-        matchedMB: Int(fields["matched_mb"] ?? "0") ?? 0,
-        freedMB: Int(fields["freed_mb"] ?? "0") ?? 0
+        dryRun: flag("dry_run"),
+        matched: int("matched"),
+        deleted: int("deleted"),
+        failed: int("failed"),
+        matchedMB: int("matched_mb"),
+        freedMB: int("freed_mb")
       )
     case "ENTRY":
       return .entry(
-        filename: fields["filename"] ?? "",
-        itemID: UInt32(fields["item_id"] ?? "0") ?? 0,
-        sizeBytes: UInt64(fields["size_bytes"] ?? "0") ?? 0,
-        kind: DeviceFileKind(rawValue: fields["kind"] ?? "other") ?? .other
+        filename: string("filename", ""),
+        itemID: uint32("item_id"),
+        sizeBytes: uint64("size_bytes"),
+        kind: kind("kind")
       )
     case "LS_DONE":
       return .lsDone(
-        count: Int(fields["count"] ?? "0") ?? 0,
-        fillerCount: Int(fields["filler_count"] ?? "0") ?? 0,
-        fillerMB: Int(fields["filler_mb"] ?? "0") ?? 0,
-        updateCount: Int(fields["update_count"] ?? "0") ?? 0
+        count: int("count"),
+        fillerCount: int("filler_count"),
+        fillerMB: int("filler_mb"),
+        updateCount: int("update_count")
       )
     case "CANCELLED":
       return .cancelled
     case "ERROR":
       return .error(
-        code: Int(fields["code"] ?? "1") ?? 1,
-        message: fields["message"] ?? "Unknown error"
+        code: int("code", 1),
+        message: string("message", "Unknown error")
       )
     default:
       return nil
