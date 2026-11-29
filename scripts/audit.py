@@ -118,9 +118,11 @@ def audit(root: Path) -> int:
                 for label, pattern in SECRET_PATTERNS:
                     if pattern.search(line):
                         findings.append(f"[SECRET] {label} at {rel}:{lineno}")
+                # Report only the location, never the matched text: the output can end
+                # up in public CI logs, which must not repeat the data being flagged.
                 for label, pattern in privacy_patterns:
                     if pattern.search(line):
-                        findings.append(f"[PRIVACY] {label} at {rel}:{lineno}: {line.strip()[:80]}")
+                        findings.append(f"[PRIVACY] {label} at {rel}:{lineno}")
 
     print(f"Audited {scanned} files in {root.resolve()}")
     if findings:
