@@ -198,7 +198,7 @@ Every session is also logged to `~/Library/Logs/KindleFill/kindlefill.log`. Some
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Please read the [contributing guide](https://github.com/Jo-ReverseLab/.github/blob/main/CONTRIBUTING.md) first, and report security issues privately as described in the [security policy](https://github.com/Jo-ReverseLab/.github/blob/main/SECURITY.md).
+Bug reports and pull requests are welcome. Please read the [contributing guide](https://github.com/Jo-ReverseLab/.github/blob/main/CONTRIBUTING.md) first, and report security issues privately as described in the [security policy](SECURITY.md).
 
 ## License
 

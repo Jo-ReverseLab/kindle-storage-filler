@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- OpenSSF Scorecard workflow and badge, and a project `SECURITY.md`.
+
 ### Fixed
 - Swift event parser split into small typed accessors so it compiles within the type-checker limit on GitHub's macOS runners.
 
