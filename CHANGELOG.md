@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - OpenSSF Scorecard workflow and badge, and a project `SECURITY.md`.
 
+### Changed
+- `scripts/audit.py` reports only the file and line of a privacy finding, never the matched text, so CI logs cannot repeat the data being flagged.
+- The Scorecard workflow pins `github/codeql-action/upload-sarif` to a commit SHA.
+
 ### Fixed
 - Swift event parser split into small typed accessors so it compiles within the type-checker limit on GitHub's macOS runners.
 
