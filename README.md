@@ -3,6 +3,7 @@
 Native macOS GUI app and CLI tools to fill Kindle storage down to ~80 MB free before jailbreaking — preventing automatic over-the-air (OTA) firmware updates — and cleanly remove filler files afterward. Works with both **MTP** Kindles (such as the Kindle Colorsoft) and **USB Mass Storage** Kindles (such as the Paperwhite 11th generation).
 
 [![Build](https://github.com/Jo-ReverseLab/kindle-storage-filler/actions/workflows/build.yml/badge.svg)](https://github.com/Jo-ReverseLab/kindle-storage-filler/actions/workflows/build.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Jo-ReverseLab/kindle-storage-filler/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Jo-ReverseLab/kindle-storage-filler)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Platform: macOS 13+](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
 
